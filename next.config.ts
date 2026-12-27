@@ -36,6 +36,7 @@ export function getSecurityHeaders(): SecurityHeader[] {
 }
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ['@electric-sql/pglite'],
   outputFileTracingExcludes: {
     '*': ['./public/mediapipe/**'],
   },
