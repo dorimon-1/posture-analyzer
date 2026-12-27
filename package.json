@@ -9,6 +9,7 @@
     "postinstall": "node scripts/copy-mediapipe-wasm.mjs",
     "dev": "next dev",
     "build": "next build",
+    "vercel-build": "node -e \"const { execSync } = require('node:child_process'); if (process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL) { execSync('npx drizzle-kit push --force', { stdio: 'inherit' }); }\" && next build",
     "start": "next start",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
