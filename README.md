@@ -9,7 +9,7 @@ Private, **zero-LLM**, **100% free-tier** standing posture assessment web applic
   - Automatic face blur (full oval or eye strip) is **ON by default** and baked permanently onto the JPEG in browser canvas before upload.
   - Private per-user photo storage (`users/<userId>/...`) behind authenticated session checks and ownership verification on every route.
   - Strict Content-Security-Policy, `X-Content-Type-Options: nosniff`, and `Referrer-Policy` headers.
-- **10 Biomechanical Deviations**: Forward Head, Shoulder Protraction, Kyphosis, Lordosis, Pelvic Tilt, Head Tilt, Shoulder Tilt, Trunk Shift, Pelvic Drop, and Knee Alignment (varus/valgus & hyperextension/flexion) with severity bands (`neutral`, `mild`, `moderate`, `severe`), directional findings, annotated vector overlays, and optional educational notes.
+- **10 Biomechanical Deviations**: Upper Body Rotation, Lower Body Rotation, Thoracic Misalignment, Head Tilt, Rounded Shoulders, Forward Head, Shoulder Imbalance, Hip Imbalance, Knee Alignment, and Swayback Posture—with severity bands (`normal`, `mild`, `moderate`, `severe`), directional findings, annotated vector overlays, and optional educational notes.
 - **Longitudinal Tracking & PDF Export**: Score history trend chart, search/filter/sort dashboard, side-by-side baseline vs. follow-up comparison, inline landmark editing without photo re-upload, and client-side `@react-pdf/renderer` report export.
 - **Free-Tier Architecture**:
   - Plain `<img>` elements (no `next/image` on user photos) → **0 Vercel Image Optimization quota**.
