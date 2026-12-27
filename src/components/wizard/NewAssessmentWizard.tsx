@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Camera,
   CheckCircle2,
   FlipHorizontal2,
   Loader2,
@@ -15,6 +16,7 @@ import {
   Save,
   ShieldCheck,
   SlidersHorizontal,
+  Upload,
 } from 'lucide-react';
 import { LandmarkEditor } from '../posture/LandmarkEditor';
 import { normalizeImageToCanvas, renderBlurredJpeg } from '../../lib/cv/image-preprocess';
@@ -37,6 +39,7 @@ import {
 import { validateViewPose } from '../../lib/posture/validate-pose';
 import { uploadPhotoBlob } from '../../lib/storage/client-upload';
 import { CaptureChecklist } from './CaptureChecklist';
+import { GuidedCameraCapture } from './GuidedCameraCapture';
 import { PhotoSlotCard, VIEW_LABELS, type PhotoSlotState } from './PhotoSlotCard';
 
 export interface NewAssessmentWizardProps {
@@ -283,9 +286,19 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
   const uploadedCacheRef = useRef<Partial<Record<ViewType, CachedViewUpload>>>({});
 
   const [step, setStep] = useState<WizardStep>(1);
+  const [captureMode, setCaptureMode] = useState<'upload' | 'camera'>('upload');
   const [faceBlurApplied, setFaceBlurApplied] = useState<boolean>(true);
   const [frontBlurStyle, setFrontBlurStyle] = useState<FrontBlurStyle>('full_face');
   const [slots, setSlots] = useState<Record<ViewType, PhotoSlotState>>(createInitialSlots);
+
+  // Automatically default to hands-free front-camera guided capture on mobile phones
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const isPhone = window.matchMedia('(max-width: 767px)').matches;
+    if (isPhone) {
+      setCaptureMode('camera');
+    }
+  }, []);
 
   const [activeView, setActiveView] = useState<ViewType>('front');
   const [selectedDeviationId, setSelectedDeviationId] = useState<DeviationId | null>(null);
@@ -722,7 +735,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
         </nav>
       </div>
 
-      {/* STEP 1: Upload 4 Photos */}
+      {/* STEP 1: Capture or Upload 4 Photos */}
       {step === 1 ? (
         <div className="space-y-6">
           <CaptureChecklist
@@ -732,19 +745,65 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
             onFrontBlurStyleChange={handleFrontBlurStyleChange}
           />
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {VIEW_TYPES.map((view) => (
-              <PhotoSlotCard
-                key={view}
-                slot={slots[view]}
-                faceBlurApplied={faceBlurApplied}
-                onFileSelected={handleFileSelected}
-                onToggleFlip={handleToggleFlip}
-                onSwapWith={handleSwapViews}
-                onClear={handleClearSlot}
-              />
-            ))}
+          {/* Capture Mode Switcher (Guided Front Camera defaults on mobile phones) */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="group"
+              aria-label="Photo input method"
+              className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-1 shadow-xs"
+            >
+              <button
+                type="button"
+                aria-pressed={captureMode === 'camera'}
+                onClick={() => setCaptureMode('camera')}
+                className={
+                  captureMode === 'camera'
+                    ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-[#FFFFFF]'
+                    : 'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-[#64748B] hover:text-[#0F172A]'
+                }
+              >
+                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                Guided Front Camera
+              </button>
+              <button
+                type="button"
+                aria-pressed={captureMode === 'upload'}
+                onClick={() => setCaptureMode('upload')}
+                className={
+                  captureMode === 'upload'
+                    ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-[#FFFFFF]'
+                    : 'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-[#64748B] hover:text-[#0F172A]'
+                }
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                Upload 4 Photos
+              </button>
+            </div>
           </div>
+
+          {captureMode === 'camera' ? (
+            <GuidedCameraCapture
+              onCaptureView={(view, file) => {
+                void handleFileSelected(view, file);
+              }}
+              onSequenceComplete={() => setCaptureMode('upload')}
+              onSwitchToUpload={() => setCaptureMode('upload')}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {VIEW_TYPES.map((view) => (
+                <PhotoSlotCard
+                  key={view}
+                  slot={slots[view]}
+                  faceBlurApplied={faceBlurApplied}
+                  onFileSelected={handleFileSelected}
+                  onToggleFlip={handleToggleFlip}
+                  onSwapWith={handleSwapViews}
+                  onClear={handleClearSlot}
+                />
+              ))}
+            </div>
+          )}
 
           {/* Step 1 Footer CTA */}
           <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] px-5 py-4 shadow-xs sm:flex-row sm:items-center">
