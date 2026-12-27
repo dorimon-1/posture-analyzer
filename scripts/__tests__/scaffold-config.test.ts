@@ -37,8 +37,10 @@ describe('scaffold config & MediaPipe WASM copy script', () => {
     const csp = headers.find((h) => h.key === 'Content-Security-Policy')?.value ?? '';
     expect(csp).toContain("'unsafe-inline'");
     expect(csp).toContain("'wasm-unsafe-eval'");
+    expect(csp).toContain('https://vercel.com');
     expect(csp).toContain('https://*.private.blob.vercel-storage.com');
     expect(csp).toContain('https://*.hf.co');
+    expect(csp).toContain("media-src 'self' blob:");
     expect(headers.some((h) => h.key === 'Cross-Origin-Embedder-Policy')).toBe(false);
     const routeHeaders = await nextConfig.headers!();
     const globalRule = routeHeaders.find((r) => r.source === '/(.*)');

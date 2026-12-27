@@ -287,6 +287,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
 
   const [step, setStep] = useState<WizardStep>(1);
   const [captureMode, setCaptureMode] = useState<'upload' | 'camera'>('upload');
+  const [pendingAutoAdvance, setPendingAutoAdvance] = useState<boolean>(false);
   const [faceBlurApplied, setFaceBlurApplied] = useState<boolean>(true);
   const [frontBlurStyle, setFrontBlurStyle] = useState<FrontBlurStyle>('full_face');
   const [slots, setSlots] = useState<Record<ViewType, PhotoSlotState>>(createInitialSlots);
@@ -318,6 +319,14 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
   ).length;
   const anyDetecting = VIEW_TYPES.some((v) => slots[v].status === 'detecting');
   const allViewsValid = validCount === VIEW_TYPES.length && !anyDetecting;
+
+  useEffect(() => {
+    if (!pendingAutoAdvance || anyDetecting) return;
+    setPendingAutoAdvance(false);
+    if (allViewsValid) {
+      setStep(2);
+    }
+  }, [pendingAutoAdvance, anyDetecting, allViewsValid]);
 
   const liveAnalysis = useMemo(() => {
     const allHaveLandmarks = VIEW_TYPES.every(
@@ -786,7 +795,10 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
               onCaptureView={(view, file) => {
                 void handleFileSelected(view, file);
               }}
-              onSequenceComplete={() => setCaptureMode('upload')}
+              onSequenceComplete={() => {
+                setCaptureMode('upload');
+                setPendingAutoAdvance(true);
+              }}
               onSwitchToUpload={() => setCaptureMode('upload')}
             />
           ) : (

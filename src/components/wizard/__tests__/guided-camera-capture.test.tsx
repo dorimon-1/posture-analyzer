@@ -2,11 +2,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { makeSyntheticView } from '../../../lib/posture/__tests__/fixtures';
+import type { ViewType } from '../../../lib/posture/types';
+
+const detectPoseOnCanvasMock = vi.fn();
+
+vi.mock('../../../lib/cv/pose-detector', () => ({
+  detectPoseOnCanvas: (...args: unknown[]) => detectPoseOnCanvasMock(...args),
+}));
+
 import {
   GuidedCameraCapture,
   GUIDED_CAPTURE_SEQUENCE,
 } from '../GuidedCameraCapture';
-import type { ViewType } from '../../../lib/posture/types';
 
 function createMockStream() {
   const stop = vi.fn();
@@ -17,13 +25,25 @@ function createMockStream() {
   return { stream, stop };
 }
 
-describe('GuidedCameraCapture (phone front-camera hands-free flow)', () => {
+function detectionForView(view: ViewType) {
+  const v = makeSyntheticView(view);
+  return {
+    poseCount: 1,
+    landmarks: v.autoLandmarks,
+    worldLandmarks: v.worldLandmarks,
+    delegateUsed: 'GPU' as const,
+    modelVariantUsed: 'heavy' as const,
+  };
+}
+
+describe('GuidedCameraCapture (Postureletics-style automatic phone scanner)', () => {
   const originalMediaDevices = navigator.mediaDevices;
   let getUserMediaMock: ReturnType<typeof vi.fn>;
   let mockStream: ReturnType<typeof createMockStream>;
 
   beforeEach(() => {
     vi.useFakeTimers();
+    detectPoseOnCanvasMock.mockReset();
     mockStream = createMockStream();
     getUserMediaMock = vi.fn().mockResolvedValue(mockStream.stream);
 
@@ -34,7 +54,6 @@ describe('GuidedCameraCapture (phone front-camera hands-free flow)', () => {
       },
     });
 
-    // Stub HTMLMediaElement.play and video dimensions for jsdom
     Object.defineProperty(HTMLMediaElement.prototype, 'play', {
       configurable: true,
       value: vi.fn().mockResolvedValue(undefined),
@@ -48,13 +67,14 @@ describe('GuidedCameraCapture (phone front-camera hands-free flow)', () => {
       get: () => 1280,
     });
 
-    // Stub canvas 2d context & toBlob for frame capture
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       drawImage: vi.fn(),
     } as unknown as CanvasRenderingContext2D);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => {
       cb(new Blob(['fake-jpeg'], { type: 'image/jpeg' }));
     });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-preview');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -71,72 +91,65 @@ describe('GuidedCameraCapture (phone front-camera hands-free flow)', () => {
     expect(GUIDED_CAPTURE_SEQUENCE).toEqual(['front', 'left_side', 'back', 'right_side']);
   });
 
-  it('opens the front-facing camera (facingMode: user) and captures all 4 poses with a countdown for each', async () => {
+  it('waits in Smart Auto mode until full body is aligned, auto-captures all 4 views, and supports single-view retake', async () => {
+    // Start with empty room (no person), then align each view in turn
+    let activeMockPose: ReturnType<typeof detectionForView> | { poseCount: 0; landmarks: []; worldLandmarks: []; delegateUsed: 'GPU'; modelVariantUsed: 'heavy' } = {
+      poseCount: 0,
+      landmarks: [],
+      worldLandmarks: [],
+      delegateUsed: 'GPU',
+      modelVariantUsed: 'heavy',
+    };
+    detectPoseOnCanvasMock.mockImplementation(async () => activeMockPose);
+
     const captured: Array<{ view: ViewType; file: File }> = [];
     const onCaptureView = vi.fn((view: ViewType, file: File) => {
       captured.push({ view, file });
     });
     const onSequenceComplete = vi.fn();
-    const onSwitchToUpload = vi.fn();
 
     render(
       <GuidedCameraCapture
-        defaultCountdownSeconds={3}
+        defaultScanMode="smart"
+        smartHoldSeconds={2}
         transitionMs={1000}
+        pollIntervalMs={200}
         onCaptureView={onCaptureView}
         onSequenceComplete={onSequenceComplete}
-        onSwitchToUpload={onSwitchToUpload}
+        onSwitchToUpload={vi.fn()}
       />,
     );
 
-    // Setup step explains placing phone upright using front-facing camera
     expect(
-      screen.getByRole('heading', { name: /hands-free front camera capture/i }),
+      screen.getByRole('heading', { name: /automatic hands-free phone scan/i }),
     ).toBeInTheDocument();
 
-    // Open front camera
+    // Open full-screen front-camera scanner
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /open front camera/i }));
+      fireEvent.click(screen.getByRole('button', { name: /start automatic phone scan/i }));
     });
 
     expect(getUserMediaMock).toHaveBeenCalledWith(
       expect.objectContaining({
         audio: false,
-        video: expect.objectContaining({
-          facingMode: 'user',
-        }),
+        video: expect.objectContaining({ facingMode: 'user' }),
       }),
     );
 
-    // Ready state shows Start button
-    const readyBtn = screen.getByRole('button', { name: /i'm ready/i });
-    expect(readyBtn).toBeInTheDocument();
+    // Full-screen scanner dialog is open
+    expect(screen.getByRole('dialog', { name: /live guided camera viewport/i })).toBeInTheDocument();
 
-    // Start guided countdown sequence
+    // Start Auto-Scan
     await act(async () => {
-      fireEvent.click(readyBtn);
+      fireEvent.click(screen.getByRole('button', { name: /i'm ready/i }));
     });
 
-    // Step 1/4: Front with 3-second countdown
-    expect(screen.getByText(/step 1 of 4/i)).toBeInTheDocument();
-    expect(screen.getByTestId('countdown-value')).toHaveTextContent('3');
-
+    // While nobody is in frame, countdown does NOT start and coaching says "Step into the frame"
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(400);
     });
-    expect(screen.getByTestId('countdown-value')).toHaveTextContent('2');
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(screen.getByTestId('countdown-value')).toHaveTextContent('1');
-
-    // Final tick captures Front
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(captured.map((c) => c.view)).toEqual(['front']);
-    expect(captured[0].file.type).toBe('image/jpeg');
+    expect(screen.getByTestId('live-coaching-headline')).toHaveTextContent(/step into the frame/i);
+    expect(screen.queryByTestId('countdown-value')).not.toBeInTheDocument();
 
     const tickSeconds = async (n: number) => {
       for (let i = 0; i < n; i += 1) {
@@ -146,27 +159,68 @@ describe('GuidedCameraCapture (phone front-camera hands-free flow)', () => {
       }
     };
 
-    // Transition -> Left Side (Step 2 of 4) + 3s countdown
-    await tickSeconds(1);
-    expect(screen.getByText(/step 2 of 4/i)).toBeInTheDocument();
-    await tickSeconds(3);
+    // 1. Align Front -> countdown starts (2 -> 1 -> 0 -> capture)
+    activeMockPose = detectionForView('front');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(screen.getByTestId('countdown-value')).toHaveTextContent('2');
+    await tickSeconds(2);
+    expect(captured.map((c) => c.view)).toEqual(['front']);
+
+    // 2. Transition -> Align Left Side
+    activeMockPose = detectionForView('left_side');
+    await tickSeconds(1); // finish transition
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(screen.getByTestId('countdown-value')).toHaveTextContent('2');
+    await tickSeconds(2);
     expect(captured.map((c) => c.view)).toEqual(['front', 'left_side']);
 
-    // Transition -> Back (Step 3 of 4) + 3s countdown
+    // 3. Transition -> Align Back
+    activeMockPose = detectionForView('back');
     await tickSeconds(1);
-    expect(screen.getByText(/step 3 of 4/i)).toBeInTheDocument();
-    await tickSeconds(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    await tickSeconds(2);
     expect(captured.map((c) => c.view)).toEqual(['front', 'left_side', 'back']);
 
-    // Transition -> Right Side (Step 4 of 4) + 3s countdown
+    // 4. Transition -> Align Right Side
+    activeMockPose = detectionForView('right_side');
     await tickSeconds(1);
-    expect(screen.getByText(/step 4 of 4/i)).toBeInTheDocument();
-    await tickSeconds(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    await tickSeconds(2);
     expect(captured.map((c) => c.view)).toEqual(['front', 'left_side', 'back', 'right_side']);
 
-    // Completes sequence and releases camera tracks
-    expect(onSequenceComplete).toHaveBeenCalledTimes(1);
+    // Lands in full-screen 4-photo review sheet and stops camera
     expect(mockStream.stop).toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: /review captured posture photos/i })).toBeInTheDocument();
+
+    // Tap Retake Left Side -> recaptures ONLY left_side and returns to review
+    activeMockPose = detectionForView('left_side');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /retake left side/i }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    await tickSeconds(2);
+    expect(captured.map((c) => c.view)).toEqual([
+      'front',
+      'left_side',
+      'back',
+      'right_side',
+      'left_side',
+    ]);
+    expect(screen.getByRole('dialog', { name: /review captured posture photos/i })).toBeInTheDocument();
+
+    // Tap Continue to Analysis -> calls onSequenceComplete
+    fireEvent.click(screen.getByRole('button', { name: /continue to analysis/i }));
+    expect(onSequenceComplete).toHaveBeenCalledTimes(1);
   });
 
   it('shows a clear fallback and switch-to-upload action when camera permission is denied', async () => {
@@ -182,7 +236,7 @@ describe('GuidedCameraCapture (phone front-camera hands-free flow)', () => {
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /open front camera/i }));
+      fireEvent.click(screen.getByRole('button', { name: /start automatic phone scan/i }));
     });
 
     expect(screen.getByRole('alert')).toHaveTextContent(/permission denied/i);

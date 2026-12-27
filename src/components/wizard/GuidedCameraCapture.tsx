@@ -3,18 +3,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Camera,
   CheckCircle2,
+  Compass,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Smartphone,
+  Sparkles,
+  Timer,
   Upload,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import type { ViewType } from '../../lib/posture/types';
+import { detectPoseOnCanvas } from '../../lib/cv/pose-detector';
+import {
+  evaluateLiveScanFrame,
+  evaluatePhoneLevel,
+  type LiveScanFeedback,
+  type PhoneLevelStatus,
+} from '../../lib/posture/live-scan-guide';
+import type { NormalizedPoint, ViewType } from '../../lib/posture/types';
 
 export const GUIDED_CAPTURE_SEQUENCE: readonly ViewType[] = [
   'front',
@@ -36,41 +48,81 @@ export const GUIDED_POSE_STEPS: Record<ViewType, GuidedPoseStep> = {
     view: 'front',
     shortLabel: 'Front',
     headline: 'Face the camera',
-    instruction: 'Stand relaxed facing the front camera, feet hip-width apart, arms at your sides.',
-    spokenPrompt: 'Step 1: Front view. Face the camera squarely and stand naturally.',
+    instruction: 'Stand naturally facing the camera, feet hip-width apart, arms relaxed.',
+    spokenPrompt: 'Step 1, front view. Step back and face the camera squarely.',
   },
   left_side: {
     view: 'left_side',
     shortLabel: 'Left Side',
     headline: 'Turn 90° — Left side',
     instruction: 'Turn 90° to your right so your left side faces the camera. Look straight ahead.',
-    spokenPrompt: 'Step 2: Left side view. Turn 90 degrees so your left side faces the camera.',
+    spokenPrompt: 'Step 2, left side. Turn 90 degrees so your left side faces the camera.',
   },
   back: {
     view: 'back',
     shortLabel: 'Back',
     headline: 'Turn around — Back view',
-    instruction: 'Turn another 90° so your back faces the camera. Keep your head level.',
-    spokenPrompt: 'Step 3: Back view. Turn around so your back faces the camera.',
+    instruction: 'Turn another 90° so your back faces the camera. Keep your head neutral.',
+    spokenPrompt: 'Step 3, back view. Turn around so your back faces the camera.',
   },
   right_side: {
     view: 'right_side',
     shortLabel: 'Right Side',
     headline: 'Turn 90° — Right side',
     instruction: 'Turn 90° so your right side faces the camera. Look straight ahead.',
-    spokenPrompt: 'Step 4: Right side view. Turn 90 degrees so your right side faces the camera.',
+    spokenPrompt: 'Step 4, right side. Turn 90 degrees so your right side faces the camera.',
   },
 };
 
+export type ScanMode = 'smart' | 'timer';
+
 export interface GuidedCameraCaptureProps {
+  defaultScanMode?: ScanMode;
   defaultCountdownSeconds?: number;
+  smartHoldSeconds?: number;
   transitionMs?: number;
+  pollIntervalMs?: number;
   onCaptureView: (view: ViewType, file: File) => void | Promise<void>;
   onSequenceComplete: () => void;
   onSwitchToUpload: () => void;
 }
 
-type CapturePhase = 'setup' | 'opening' | 'ready' | 'countdown' | 'transition' | 'complete';
+type CapturePhase =
+  | 'setup'
+  | 'opening'
+  | 'ready'
+  | 'scanning'
+  | 'transition'
+  | 'review';
+
+interface WakeLockSentinelLike {
+  release?: () => Promise<void>;
+}
+
+const LIVE_SKELETON_JOINTS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28] as const;
+const LIVE_SKELETON_EDGES: ReadonlyArray<[number, number]> = [
+  [11, 12],
+  [11, 23],
+  [12, 24],
+  [23, 24],
+  [23, 25],
+  [25, 27],
+  [24, 26],
+  [26, 28],
+];
+
+function getGuideSilhouettePath(view: ViewType): string {
+  if (view === 'left_side') {
+    // Minimal clean side silhouette facing left (viewBox 0 0 240 480)
+    return 'M116 32 C100 32 92 44 92 60 C92 74 98 84 106 88 L106 104 C94 110 88 124 88 144 L88 228 C88 242 94 252 98 264 L96 360 L98 430 L82 442 C78 445 80 452 86 452 L132 452 C138 452 140 444 136 434 L132 360 L138 264 C146 244 148 214 144 188 L142 132 C142 114 134 104 126 102 L126 88 C134 82 138 72 138 58 C138 42 130 32 116 32 Z';
+  }
+  if (view === 'right_side') {
+    // Mirrored side silhouette facing right
+    return 'M124 32 C140 32 148 44 148 60 C148 74 142 84 134 88 L134 104 C146 110 152 124 152 144 L152 228 C152 242 146 252 142 264 L144 360 L142 430 L158 442 C162 445 160 452 154 452 L108 452 C102 452 100 444 104 434 L108 360 L102 264 C94 244 92 214 96 188 L98 132 C98 114 106 104 114 102 L114 88 C106 82 102 72 102 58 C102 42 110 32 124 32 Z';
+  }
+  // Front / Back symmetrical full-body silhouette
+  return 'M120 30 C102 30 92 44 92 60 C92 75 100 86 108 90 L108 104 C82 108 66 122 62 146 L52 248 C51 256 58 260 65 256 L78 164 L82 242 L80 436 C80 446 88 452 96 452 L104 452 C110 452 114 446 114 436 L116 286 L124 286 L126 436 C126 446 130 452 136 452 L144 452 C152 452 160 446 160 436 L158 242 L162 164 L175 256 C182 260 189 256 188 248 L178 146 C174 122 158 108 132 104 L132 90 C140 86 148 75 148 60 C148 44 138 30 120 30 Z';
+}
 
 function speakText(text: string, enabled: boolean): void {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -80,58 +132,58 @@ function speakText(text: string, enabled: boolean): void {
     utterance.rate = 1.02;
     window.speechSynthesis.speak(utterance);
   } catch {
-    // Speech synthesis is optional progressive enhancement
-  }
-}
-
-function playTone(freq: number, durationSec: number, enabled: boolean): void {
-  if (!enabled || typeof window === 'undefined') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-    gain.gain.value = 0.08;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + durationSec);
-    setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, Math.ceil((durationSec + 0.1) * 1000));
-  } catch {
-    // Web Audio is optional progressive enhancement
+    // Progressive enhancement
   }
 }
 
 export function GuidedCameraCapture({
+  defaultScanMode = 'smart',
   defaultCountdownSeconds = 5,
-  transitionMs = 1800,
+  smartHoldSeconds = 3,
+  transitionMs = 2000,
+  pollIntervalMs = 250,
   onCaptureView,
   onSequenceComplete,
   onSwitchToUpload,
 }: GuidedCameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const detectInFlightRef = useRef<boolean>(false);
+  const prevLandmarksRef = useRef<NormalizedPoint[] | null>(null);
+  const missStreakRef = useRef<number>(0);
+  const lastSpokenRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  const previewUrlsRef = useRef<Partial<Record<ViewType, string>>>({});
 
   const [phase, setPhase] = useState<CapturePhase>('setup');
-  const [countdownDuration, setCountdownDuration] = useState<number>(defaultCountdownSeconds);
+  const [scanMode, setScanMode] = useState<ScanMode>(defaultScanMode);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [timerSeconds, setTimerSeconds] = useState<number>(defaultCountdownSeconds);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
+
   const [stepIndex, setStepIndex] = useState<number>(0);
-  const [secondsLeft, setSecondsLeft] = useState<number>(defaultCountdownSeconds);
+  const [retakeOnlyView, setRetakeOnlyView] = useState<ViewType | null>(null);
+  const [countdownLeft, setCountdownLeft] = useState<number | null>(null);
   const [paused, setPaused] = useState<boolean>(false);
   const [shutterFlash, setShutterFlash] = useState<boolean>(false);
   const [capturedViews, setCapturedViews] = useState<ViewType[]>([]);
+  const [capturedPreviews, setCapturedPreviews] = useState<Partial<Record<ViewType, string>>>({});
   const [cameraError, setCameraError] = useState<string | null>(null);
 
-  const currentView = GUIDED_CAPTURE_SEQUENCE[Math.min(stepIndex, GUIDED_CAPTURE_SEQUENCE.length - 1)];
-  const currentPose = GUIDED_POSE_STEPS[currentView];
+  const [phoneLevel, setPhoneLevel] = useState<PhoneLevelStatus>(() =>
+    evaluatePhoneLevel(null, null),
+  );
+  const [liveFeedback, setLiveFeedback] = useState<LiveScanFeedback | null>(null);
+  const [liveLandmarks, setLiveLandmarks] = useState<NormalizedPoint[] | null>(null);
+  const [trackerState, setTrackerState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+
+  const activeView: ViewType =
+    retakeOnlyView ??
+    GUIDED_CAPTURE_SEQUENCE[Math.min(stepIndex, GUIDED_CAPTURE_SEQUENCE.length - 1)];
+  const activePose = GUIDED_POSE_STEPS[activeView];
 
   const clearPendingTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -140,8 +192,100 @@ export function GuidedCameraCapture({
     }
   }, []);
 
+  const unlockAudio = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const AudioCtx =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new AudioCtx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          void audioCtxRef.current.resume().catch(() => {});
+        }
+      }
+    } catch {
+      // Optional enhancement
+    }
+  }, []);
+
+  const playTone = useCallback(
+    (freq: number, durationSec: number) => {
+      if (!voiceEnabled || typeof window === 'undefined') return;
+      try {
+        const AudioCtx =
+          window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new AudioCtx();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.value = 0.09;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + durationSec);
+      } catch {
+        // Optional enhancement
+      }
+    },
+    [voiceEnabled],
+  );
+
+  const speakThrottled = useCallback(
+    (text: string, minGapMs = 3500) => {
+      if (!voiceEnabled || !text) return;
+      const now = Date.now();
+      if (
+        lastSpokenRef.current.text === text &&
+        now - lastSpokenRef.current.at < minGapMs * 1.5
+      ) {
+        return;
+      }
+      if (now - lastSpokenRef.current.at < minGapMs) {
+        return;
+      }
+      lastSpokenRef.current = { text, at: now };
+      speakText(text, true);
+    },
+    [voiceEnabled],
+  );
+
+  const releaseWakeLock = useCallback(() => {
+    if (wakeLockRef.current?.release) {
+      void wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+  }, []);
+
+  const acquireWakeLock = useCallback(() => {
+    if (typeof navigator === 'undefined') return;
+    const wl = (navigator as unknown as {
+      wakeLock?: { request?: (type: 'screen') => Promise<WakeLockSentinelLike> };
+    }).wakeLock;
+    if (wl?.request) {
+      void wl
+        .request('screen')
+        .then((sentinel) => {
+          wakeLockRef.current = sentinel;
+        })
+        .catch(() => {});
+    }
+  }, []);
+
   const stopCameraStream = useCallback(() => {
     clearPendingTimer();
+    releaseWakeLock();
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -158,19 +302,24 @@ export function GuidedCameraCapture({
         // Ignore cleanup errors
       }
     }
-  }, [clearPendingTimer]);
+  }, [clearPendingTimer, releaseWakeLock]);
 
-  // Ensure camera tracks are always stopped on unmount
+  // Clean up tracks, wake lock, and blob preview URLs on unmount
   useEffect(() => {
     return () => {
       stopCameraStream();
+      for (const url of Object.values(previewUrlsRef.current)) {
+        if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(url);
+        }
+      }
     };
   }, [stopCameraStream]);
 
-  // Attach active MediaStream whenever the <video> mounts
+  // Attach MediaStream to <video> whenever active viewport mounts
   useEffect(() => {
     if (
-      (phase === 'ready' || phase === 'countdown' || phase === 'transition') &&
+      (phase === 'ready' || phase === 'scanning' || phase === 'transition') &&
       videoRef.current &&
       streamRef.current
     ) {
@@ -179,145 +328,308 @@ export function GuidedCameraCapture({
         void videoRef.current.play().catch(() => {});
       }
     }
+  }, [phase, facingMode]);
+
+  // Listen to DeviceOrientationEvent for live phone leveler
+  useEffect(() => {
+    if (phase !== 'ready' && phase !== 'scanning') return;
+    if (typeof window === 'undefined') return;
+
+    const handleOrientation = (evt: DeviceOrientationEvent) => {
+      if (evt.beta !== null || evt.gamma !== null) {
+        setPhoneLevel(evaluatePhoneLevel(evt.beta, evt.gamma));
+      }
+    };
+
+    window.addEventListener('deviceorientation', handleOrientation);
+    return () => {
+      window.removeEventListener('deviceorientation', handleOrientation);
+    };
   }, [phase]);
 
-  const handleOpenCamera = async () => {
-    setCameraError(null);
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function'
-    ) {
-      setCameraError('Camera access is not available in this browser. You can upload 4 photos instead.');
+  const openCameraStream = useCallback(
+    async (
+      requestedFacing: 'user' | 'environment',
+      targetPhase: 'ready' | 'scanning',
+      singleRetakeView: ViewType | null = null,
+    ) => {
+      setCameraError(null);
+      unlockAudio();
+
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        setCameraError(
+          'Camera access is not available in this browser. You can upload 4 photos instead.',
+        );
+        return;
+      }
+
+      // Request iOS 13+ DeviceOrientation permission inside user tap gesture if supported
+      if (typeof window !== 'undefined') {
+        const DeviceOrient = (window as unknown as {
+          DeviceOrientationEvent?: { requestPermission?: () => Promise<string> };
+        }).DeviceOrientationEvent;
+        if (DeviceOrient?.requestPermission) {
+          void DeviceOrient.requestPermission().catch(() => {});
+        }
+      }
+
+      stopCameraStream();
+      setPhase('opening');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: requestedFacing,
+            width: { ideal: 1080 },
+            height: { ideal: 1440 },
+          },
+        });
+        streamRef.current = stream;
+        acquireWakeLock();
+        setFacingMode(requestedFacing);
+        setRetakeOnlyView(singleRetakeView);
+        if (!singleRetakeView) {
+          setCapturedViews([]);
+          setStepIndex(0);
+        }
+        setPaused(false);
+        setLiveFeedback(null);
+        setLiveLandmarks(null);
+        prevLandmarksRef.current = null;
+        missStreakRef.current = 0;
+
+        if (targetPhase === 'scanning') {
+          setCountdownLeft(scanMode === 'timer' ? timerSeconds : null);
+          const startView = singleRetakeView ?? GUIDED_CAPTURE_SEQUENCE[0];
+          speakText(GUIDED_POSE_STEPS[startView].spokenPrompt, voiceEnabled);
+        } else {
+          setCountdownLeft(null);
+        }
+        setPhase(targetPhase);
+      } catch (err) {
+        setPhase('setup');
+        setCameraError(
+          err instanceof Error
+            ? `Could not access camera: ${err.message}`
+            : 'Could not access camera. Check permissions or upload photos instead.',
+        );
+      }
+    },
+    [acquireWakeLock, scanMode, stopCameraStream, timerSeconds, unlockAudio, voiceEnabled],
+  );
+
+  const captureCurrentFrame = useCallback(async (view: ViewType): Promise<File | null> => {
+    const video = videoRef.current;
+    if (!video) return null;
+
+    const width = video.videoWidth || 720;
+    const height = video.videoHeight || 1280;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Capture raw unmirrored sensor frame so anatomical left/right matches MediaPipe contract
+    ctx.drawImage(video, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92);
+    });
+    if (!blob) return null;
+
+    return new File([blob], `${view}.jpg`, { type: 'image/jpeg' });
+  }, []);
+
+  const executeShutterCapture = useCallback(async () => {
+    const viewToCapture = activeView;
+    setShutterFlash(true);
+    playTone(1046, 0.14);
+
+    const file = await captureCurrentFrame(viewToCapture);
+    setShutterFlash(false);
+
+    if (file) {
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const oldUrl = previewUrlsRef.current[viewToCapture];
+        if (oldUrl && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(oldUrl);
+        }
+        const nextUrl = URL.createObjectURL(file);
+        previewUrlsRef.current[viewToCapture] = nextUrl;
+        setCapturedPreviews((prev) => ({ ...prev, [viewToCapture]: nextUrl }));
+      }
+      void onCaptureView(viewToCapture, file);
+    }
+
+    setCapturedViews((prev) =>
+      prev.includes(viewToCapture) ? prev : [...prev, viewToCapture],
+    );
+    setCountdownLeft(null);
+    setLiveFeedback(null);
+    prevLandmarksRef.current = null;
+    missStreakRef.current = 0;
+
+    // Single-view retake returns directly to 4-photo review
+    if (retakeOnlyView) {
+      speakText(`${GUIDED_POSE_STEPS[viewToCapture].shortLabel} updated.`, voiceEnabled);
+      stopCameraStream();
+      setRetakeOnlyView(null);
+      setPhase('review');
       return;
     }
 
-    setPhase('opening');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1080 },
-          height: { ideal: 1440 },
-        },
-      });
-      streamRef.current = stream;
-      setCapturedViews([]);
-      setStepIndex(0);
-      setPaused(false);
-      setPhase('ready');
-    } catch (err) {
-      setPhase('setup');
-      setCameraError(
-        err instanceof Error
-          ? `Could not access front camera: ${err.message}`
-          : 'Could not access front camera. Check permissions or upload photos instead.',
-      );
+    const nextIdx = stepIndex + 1;
+    if (nextIdx >= GUIDED_CAPTURE_SEQUENCE.length) {
+      speakText('All 4 photos captured. Review your photos or continue to analysis.', voiceEnabled);
+      stopCameraStream();
+      setPhase('review');
+    } else {
+      const nextView = GUIDED_CAPTURE_SEQUENCE[nextIdx];
+      setStepIndex(nextIdx);
+      setPhase('transition');
+      speakText(`Captured! ${GUIDED_POSE_STEPS[nextView].spokenPrompt}`, voiceEnabled);
     }
-  };
+  }, [
+    activeView,
+    captureCurrentFrame,
+    onCaptureView,
+    playTone,
+    retakeOnlyView,
+    stepIndex,
+    stopCameraStream,
+    voiceEnabled,
+  ]);
 
-  const captureCurrentFrame = useCallback(
-    async (view: ViewType): Promise<File | null> => {
+  // Smart Auto Mode: live pose polling loop (runs only during 'scanning' in 'smart' mode)
+  useEffect(() => {
+    if (phase !== 'scanning' || scanMode !== 'smart' || paused) {
+      return;
+    }
+
+    let cancelled = false;
+    setTrackerState((prev) => (prev === 'ready' ? 'ready' : 'loading'));
+
+    const runLiveCheck = async () => {
+      if (cancelled || detectInFlightRef.current) return;
       const video = videoRef.current;
-      if (!video) return null;
+      if (!video) return;
 
-      const width = video.videoWidth || 720;
-      const height = video.videoHeight || 1280;
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
+      const vw = video.videoWidth || 720;
+      const vh = video.videoHeight || 1280;
+      if (vw <= 0 || vh <= 0) return;
 
-      // Capture raw unmirrored sensor frame so anatomical left/right matches MediaPipe contract
-      ctx.drawImage(video, 0, 0, width, height);
+      detectInFlightRef.current = true;
+      try {
+        // Lightweight downscaled frame for smooth mobile FPS
+        const targetW = 320;
+        const targetH = Math.max(240, Math.round((vh / vw) * targetW));
+        if (!scratchCanvasRef.current) {
+          scratchCanvasRef.current = document.createElement('canvas');
+        }
+        const scratch = scratchCanvasRef.current;
+        if (scratch.width !== targetW || scratch.height !== targetH) {
+          scratch.width = targetW;
+          scratch.height = targetH;
+        }
+        const ctx = scratch.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, targetW, targetH);
 
-      const blob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92);
-      });
-      if (!blob) return null;
+        const detection = await detectPoseOnCanvas(scratch);
+        if (cancelled) return;
 
-      return new File([blob], `${view}.jpg`, { type: 'image/jpeg' });
-    },
-    [],
-  );
+        setTrackerState('ready');
+        setLiveLandmarks(detection.landmarks.length >= 33 ? detection.landmarks : null);
 
-  const handleStartSequence = () => {
-    setCapturedViews([]);
-    setStepIndex(0);
-    setPaused(false);
-    setSecondsLeft(countdownDuration);
-    setPhase('countdown');
-    speakText(GUIDED_POSE_STEPS[GUIDED_CAPTURE_SEQUENCE[0]].spokenPrompt, voiceEnabled);
-  };
+        const feedback = evaluateLiveScanFrame({
+          expectedView: activeView,
+          poseCount: detection.poseCount,
+          landmarks: detection.landmarks,
+          worldLandmarks: detection.worldLandmarks,
+          imageWidth: vw,
+          imageHeight: vh,
+          prevLandmarks: prevLandmarksRef.current,
+        });
 
-  const handleCancelCamera = () => {
-    stopCameraStream();
-    setPhase('setup');
-    setPaused(false);
-  };
+        prevLandmarksRef.current =
+          detection.landmarks.length >= 33 ? detection.landmarks : null;
+        setLiveFeedback(feedback);
 
-  // Drive countdown ticks and pose transitions cleanly
+        if (feedback.isReadyToCount) {
+          missStreakRef.current = 0;
+          setCountdownLeft((prev) => {
+            if (prev === null) {
+              speakThrottled('Hold still.', 2500);
+              return smartHoldSeconds;
+            }
+            return prev;
+          });
+        } else {
+          // Tolerate 1 dropped frame so tiny jitter doesn't abort an active countdown
+          missStreakRef.current += 1;
+          if (missStreakRef.current >= 2) {
+            setCountdownLeft(null);
+            speakThrottled(feedback.spokenCue, 3800);
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setTrackerState('error');
+        }
+      } finally {
+        detectInFlightRef.current = false;
+      }
+    };
+
+    void runLiveCheck();
+    const intervalId = setInterval(() => {
+      void runLiveCheck();
+    }, pollIntervalMs);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [
+    phase,
+    scanMode,
+    paused,
+    activeView,
+    pollIntervalMs,
+    smartHoldSeconds,
+    speakThrottled,
+  ]);
+
+  // Countdown tick effect (shared by Smart Auto lock-on countdown AND Simple Timer countdown)
   useEffect(() => {
     if (paused) {
       clearPendingTimer();
       return;
     }
 
-    if (phase === 'countdown') {
-      if (secondsLeft > 0) {
-        playTone(660, 0.08, voiceEnabled);
+    if (phase === 'scanning' && countdownLeft !== null) {
+      if (countdownLeft > 0) {
+        playTone(countdownLeft === 1 ? 880 : 660, 0.08);
         timerRef.current = setTimeout(() => {
-          setSecondsLeft((prev) => prev - 1);
+          setCountdownLeft((prev) => (prev === null ? null : prev - 1));
         }, 1000);
         return () => clearPendingTimer();
       }
 
-      // secondsLeft === 0 -> snap photo!
-      let cancelled = false;
-      const viewToCapture = GUIDED_CAPTURE_SEQUENCE[stepIndex];
-      setShutterFlash(true);
-      playTone(1046, 0.14, voiceEnabled);
-
-      void (async () => {
-        const file = await captureCurrentFrame(viewToCapture);
-        if (cancelled) return;
-        setShutterFlash(false);
-
-        if (file) {
-          void onCaptureView(viewToCapture, file);
-        }
-
-        setCapturedViews((prev) =>
-          prev.includes(viewToCapture) ? prev : [...prev, viewToCapture],
-        );
-
-        const nextIdx = stepIndex + 1;
-        if (nextIdx >= GUIDED_CAPTURE_SEQUENCE.length) {
-          speakText('All 4 photos captured. Analyzing your posture.', voiceEnabled);
-          stopCameraStream();
-          setPhase('complete');
-          onSequenceComplete();
-        } else {
-          setStepIndex(nextIdx);
-          setPhase('transition');
-          speakText(
-            `Captured! ${GUIDED_POSE_STEPS[GUIDED_CAPTURE_SEQUENCE[nextIdx]].spokenPrompt}`,
-            voiceEnabled,
-          );
-        }
-      })();
-
-      return () => {
-        cancelled = true;
-      };
+      // countdownLeft === 0 -> capture!
+      void executeShutterCapture();
+      return undefined;
     }
 
     if (phase === 'transition') {
       timerRef.current = setTimeout(() => {
-        setSecondsLeft(countdownDuration);
-        setPhase('countdown');
+        setPhase('scanning');
+        setCountdownLeft(scanMode === 'timer' ? timerSeconds : null);
       }, transitionMs);
       return () => clearPendingTimer();
     }
@@ -325,44 +637,88 @@ export function GuidedCameraCapture({
     return undefined;
   }, [
     phase,
-    secondsLeft,
+    countdownLeft,
     paused,
-    stepIndex,
-    countdownDuration,
+    scanMode,
+    timerSeconds,
     transitionMs,
-    voiceEnabled,
-    captureCurrentFrame,
-    onCaptureView,
-    onSequenceComplete,
-    stopCameraStream,
+    playTone,
+    executeShutterCapture,
     clearPendingTimer,
   ]);
 
+  const handleStartScan = () => {
+    unlockAudio();
+    setPaused(false);
+    setLiveFeedback(null);
+    prevLandmarksRef.current = null;
+    missStreakRef.current = 0;
+    setPhase('scanning');
+
+    if (scanMode === 'timer') {
+      // Extra 3s walk-back buffer on the very first shot in manual timer mode
+      setCountdownLeft(timerSeconds + 3);
+      speakText(
+        `Step back now. ${GUIDED_POSE_STEPS[activeView].spokenPrompt}`,
+        voiceEnabled,
+      );
+    } else {
+      setCountdownLeft(null);
+      speakText(
+        `Step back until your whole body fits inside the outline. ${GUIDED_POSE_STEPS[activeView].spokenPrompt}`,
+        voiceEnabled,
+      );
+    }
+  };
+
+  const handleSwitchModeInScanner = (nextMode: ScanMode) => {
+    setScanMode(nextMode);
+    if (phase === 'scanning') {
+      setCountdownLeft(nextMode === 'timer' ? timerSeconds : null);
+      setLiveFeedback(null);
+      missStreakRef.current = 0;
+    }
+  };
+
+  const handleCancelScanner = () => {
+    stopCameraStream();
+    setRetakeOnlyView(null);
+    setCountdownLeft(null);
+    setPaused(false);
+    setPhase('setup');
+  };
+
+  const handleFinishReview = () => {
+    stopCameraStream();
+    setPhase('setup');
+    onSequenceComplete();
+  };
+
+  // --- SETUP CARD (embedded cleanly inside Step 1) ---
   if (phase === 'setup' || phase === 'opening') {
     return (
       <section
-        aria-label="Guided front-camera posture capture"
+        aria-label="Automatic hands-free phone posture scan"
         className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-5 shadow-xs"
       >
         <div className="flex flex-col gap-4">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#10B981] ring-1 ring-inset ring-emerald-200">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#10B981] ring-1 ring-inset ring-emerald-200">
               <Smartphone className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h2 className="text-base font-bold tracking-tight text-[#0F172A]">
-                Hands-Free Front Camera Capture
+                Automatic Hands-Free Phone Scan
               </h2>
               <p className="mt-0.5 text-sm text-[#64748B]">
-                Place your phone upright at waist-to-chest height using the front camera. Step back
-                ~2 meters so your full body fits in frame — once you tap Ready, the app captures all
-                4 poses automatically with a countdown timer for each shot.
+                Opens a full-screen front-camera scanner with a live phone leveler, voice coaching,
+                and automatic pose detection. Just prop your phone upright, walk back, and the
+                countdown starts automatically once your full body is aligned.
               </p>
             </div>
           </div>
 
-          {/* 4-Pose Sequence Preview */}
-          <ol className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {GUIDED_CAPTURE_SEQUENCE.map((view, idx) => {
               const info = GUIDED_POSE_STEPS[view];
               return (
@@ -379,30 +735,40 @@ export function GuidedCameraCapture({
             })}
           </ol>
 
-          {/* Timer & Voice Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-semibold text-[#0F172A]">Countdown per photo:</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-[#0F172A]">Capture mode:</span>
               <div
                 role="group"
-                aria-label="Countdown seconds per picture"
+                aria-label="Scan trigger mode"
                 className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-0.5 text-xs"
               >
-                {[3, 5, 8].map((sec) => (
-                  <button
-                    key={sec}
-                    type="button"
-                    aria-pressed={countdownDuration === sec}
-                    onClick={() => setCountdownDuration(sec)}
-                    className={
-                      countdownDuration === sec
-                        ? 'rounded-md bg-[#0F172A] px-2.5 py-1 font-semibold text-[#FFFFFF]'
-                        : 'rounded-md px-2.5 py-1 font-medium text-[#64748B] hover:text-[#0F172A]'
-                    }
-                  >
-                    {sec}s
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  aria-pressed={scanMode === 'smart'}
+                  onClick={() => setScanMode('smart')}
+                  className={
+                    scanMode === 'smart'
+                      ? 'inline-flex items-center gap-1 rounded-md bg-[#0F172A] px-2.5 py-1 font-semibold text-[#FFFFFF]'
+                      : 'inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-[#64748B] hover:text-[#0F172A]'
+                  }
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  Smart Auto-Detect
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={scanMode === 'timer'}
+                  onClick={() => setScanMode('timer')}
+                  className={
+                    scanMode === 'timer'
+                      ? 'inline-flex items-center gap-1 rounded-md bg-[#0F172A] px-2.5 py-1 font-semibold text-[#FFFFFF]'
+                      : 'inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-[#64748B] hover:text-[#0F172A]'
+                  }
+                >
+                  <Timer className="h-3 w-3" aria-hidden="true" />
+                  Simple Timer ({timerSeconds}s)
+                </button>
               </div>
             </div>
 
@@ -417,9 +783,30 @@ export function GuidedCameraCapture({
               ) : (
                 <VolumeX className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
               )}
-              {voiceEnabled ? 'Voice & Beeps: ON' : 'Voice & Beeps: OFF'}
+              {voiceEnabled ? 'Voice Coach: ON' : 'Voice Coach: OFF'}
             </button>
           </div>
+
+          {scanMode === 'timer' ? (
+            <div className="flex items-center gap-2.5 text-xs">
+              <span className="font-semibold text-[#64748B]">Seconds per photo:</span>
+              {[3, 5, 8].map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  aria-pressed={timerSeconds === sec}
+                  onClick={() => setTimerSeconds(sec)}
+                  className={
+                    timerSeconds === sec
+                      ? 'rounded-md bg-[#0F172A] px-2.5 py-1 font-semibold text-[#FFFFFF]'
+                      : 'rounded-md border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1 font-medium text-[#64748B]'
+                  }
+                >
+                  {sec}s
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           {cameraError ? (
             <div
@@ -445,11 +832,11 @@ export function GuidedCameraCapture({
             <button
               type="button"
               disabled={phase === 'opening'}
-              onClick={() => void handleOpenCamera()}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 py-3 text-sm font-semibold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800 disabled:opacity-60"
+              onClick={() => void openCameraStream('user', 'ready', null)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-6 py-3.5 text-sm font-bold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800 disabled:opacity-60"
             >
               <Camera className="h-4 w-4" aria-hidden="true" />
-              {phase === 'opening' ? 'Opening Front Camera...' : 'Open Front Camera'}
+              {phase === 'opening' ? 'Opening Front Camera...' : 'Start Automatic Phone Scan'}
             </button>
 
             <button
@@ -458,7 +845,7 @@ export function GuidedCameraCapture({
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#64748B] hover:bg-slate-50 hover:text-[#0F172A]"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              Upload existing photos instead
+              Upload 4 existing photos instead
             </button>
           </div>
         </div>
@@ -466,151 +853,408 @@ export function GuidedCameraCapture({
     );
   }
 
-  if (phase === 'complete') {
+  // --- FULL-SCREEN 4-PHOTO REVIEW SHEET (tap any single shot to retake!) ---
+  if (phase === 'review') {
     return (
-      <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 text-center">
-        <CheckCircle2 className="mx-auto h-8 w-8 text-[#10B981]" aria-hidden="true" />
-        <h3 className="mt-2 text-base font-bold text-[#0F172A]">All 4 Views Captured</h3>
-        <p className="mt-1 text-xs text-[#64748B]">
-          Running on-device MediaPipe pose landmarking and face-blur protection...
-        </p>
-        <button
-          type="button"
-          onClick={() => void handleOpenCamera()}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50"
-        >
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          Retake All 4 Photos
-        </button>
-      </section>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Review captured posture photos"
+        className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col bg-[#0F172A] text-white"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3.5">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Scan Complete
+            </p>
+            <h2 className="text-base font-bold">Review your 4 photos</h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleCancelScanner}
+            aria-label="Close scanner"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-200 hover:bg-slate-700"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4">
+          <div className="mx-auto grid max-w-lg grid-cols-2 gap-3">
+            {GUIDED_CAPTURE_SEQUENCE.map((view) => {
+              const url = capturedPreviews[view];
+              const info = GUIDED_POSE_STEPS[view];
+              return (
+                <div
+                  key={view}
+                  className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"
+                >
+                  <div className="relative aspect-[3/4] w-full bg-slate-950">
+                    {url ? (
+                      <img
+                        src={url}
+                        alt={`${info.shortLabel} captured preview`}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                        Captured
+                      </div>
+                    )}
+                    <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-slate-950/80 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      {info.shortLabel}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void openCameraStream(facingMode, 'scanning', view)}
+                    className="flex w-full items-center justify-center gap-1.5 border-t border-slate-800 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Retake {info.shortLabel}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2 border-t border-slate-800 bg-slate-950 p-4 sm:flex-row sm:justify-center">
+          <button
+            type="button"
+            onClick={handleFinishReview}
+            className="inline-flex w-full max-w-md items-center justify-center gap-2 rounded-xl bg-[#10B981] px-6 py-3.5 text-sm font-bold text-slate-950 shadow-sm hover:bg-emerald-400"
+          >
+            Continue to Analysis
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
     );
   }
 
+  // --- FULL-SCREEN IMMERSIVE CAMERA SCANNER (100dvh, readable from 2-3 meters!) ---
+  const isAligned = scanMode === 'smart' && liveFeedback?.isReadyToCount === true;
+  const ringProgress =
+    countdownLeft !== null
+      ? Math.max(
+          0,
+          Math.min(
+            1,
+            countdownLeft / Math.max(1, scanMode === 'smart' ? smartHoldSeconds : timerSeconds),
+          ),
+        )
+      : 0;
+  const ringCircumference = 2 * Math.PI * 54;
+  const silhouetteStroke = isAligned
+    ? '#34D399'
+    : phase === 'scanning' && liveFeedback && liveFeedback.status !== 'no_person'
+      ? '#FBBF24'
+      : 'rgba(255,255,255,0.65)';
+
   return (
-    <section
+    <div
+      role="dialog"
+      aria-modal="true"
       aria-label="Live guided camera viewport"
-      className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#0F172A] shadow-sm"
+      className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col overflow-hidden bg-black text-white select-none"
     >
-      {/* Top Progress Strip */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3 text-white">
-        <div className="flex items-center gap-1.5">
-          {GUIDED_CAPTURE_SEQUENCE.map((v, i) => {
-            const done = capturedViews.includes(v);
-            const active = phase !== 'ready' && i === stepIndex;
+      {/* Full-bleed camera feed */}
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        className={`absolute inset-0 h-full w-full object-cover ${
+          facingMode === 'user' ? '-scale-x-100' : ''
+        }`}
+      />
+
+      {/* Full-body anatomical silhouette & live joint feedback SVG */}
+      <svg
+        viewBox="0 0 240 480"
+        preserveAspectRatio="xMidYMid meet"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full p-14"
+      >
+        <path
+          d={getGuideSilhouettePath(activeView)}
+          fill={isAligned ? 'rgba(16, 185, 129, 0.14)' : 'rgba(15, 23, 42, 0.08)'}
+          stroke={silhouetteStroke}
+          strokeWidth={isAligned ? 3 : 2}
+          strokeDasharray={isAligned ? undefined : '8 6'}
+        />
+      </svg>
+
+      {/* Live detected pose skeleton dots (subtle visual lock-on confirmation from across the room) */}
+      {phase === 'scanning' && scanMode === 'smart' && liveLandmarks ? (
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        >
+          {LIVE_SKELETON_EDGES.map(([a, b]) => {
+            const pA = liveLandmarks[a];
+            const pB = liveLandmarks[b];
+            const x1 = (facingMode === 'user' ? 1 - pA.x : pA.x) * 100;
+            const x2 = (facingMode === 'user' ? 1 - pB.x : pB.x) * 100;
             return (
-              <span
-                key={v}
-                className={
-                  done
-                    ? 'inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/40'
-                    : active
-                      ? 'inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/50'
-                      : 'inline-flex items-center rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-400'
-                }
-              >
-                {i + 1}. {GUIDED_POSE_STEPS[v].shortLabel}
-              </span>
+              <line
+                key={`${a}-${b}`}
+                x1={x1}
+                y1={pA.y * 100}
+                x2={x2}
+                y2={pB.y * 100}
+                stroke={isAligned ? '#34D399' : '#FACC15'}
+                strokeWidth={0.5}
+                strokeOpacity={0.85}
+              />
             );
           })}
+          {LIVE_SKELETON_JOINTS.map((idx) => {
+            const pt = liveLandmarks[idx];
+            const cx = (facingMode === 'user' ? 1 - pt.x : pt.x) * 100;
+            return (
+              <circle
+                key={idx}
+                cx={cx}
+                cy={pt.y * 100}
+                r={0.95}
+                fill={isAligned ? '#34D399' : '#FACC15'}
+              />
+            );
+          })}
+        </svg>
+      ) : null}
+
+      {/* Top HUD Bar */}
+      <div className="relative z-10 flex flex-col gap-2 bg-gradient-to-b from-black/80 via-black/50 to-transparent px-4 pb-6 pt-3">
+        <div className="flex items-center justify-between gap-2">
+          {/* 4-step progress strip */}
+          <div className="flex flex-wrap items-center gap-1">
+            {GUIDED_CAPTURE_SEQUENCE.map((v, i) => {
+              const done = capturedViews.includes(v);
+              const active = phase !== 'ready' && v === activeView;
+              return (
+                <span
+                  key={v}
+                  className={
+                    done
+                      ? 'rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-emerald-400/50'
+                      : active
+                        ? 'rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-950'
+                        : 'rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-slate-300'
+                  }
+                >
+                  {i + 1}. {GUIDED_POSE_STEPS[v].shortLabel}
+                </span>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setVoiceEnabled((v) => !v)}
+              aria-label={voiceEnabled ? 'Mute voice coaching' : 'Enable voice coaching'}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs hover:bg-black/80"
+            >
+              {voiceEnabled ? (
+                <Volume2 className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void openCameraStream(
+                  facingMode === 'user' ? 'environment' : 'user',
+                  phase === 'ready' ? 'ready' : 'scanning',
+                  retakeOnlyView,
+                )
+              }
+              aria-label="Switch camera"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs hover:bg-black/80"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelScanner}
+              aria-label="Close camera"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs hover:bg-black/80"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleCancelCamera}
-          aria-label="Close camera"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
+        {/* High-Contrast Distance-Readable Coaching Banner */}
+        <div
+          className={`mx-auto w-full max-w-md rounded-2xl px-4 py-3 text-center backdrop-blur-md transition-colors ${
+            isAligned
+              ? 'bg-emerald-600/90 text-white ring-2 ring-emerald-300'
+              : 'bg-slate-950/75 text-white ring-1 ring-white/15'
+          }`}
         >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+          {phase === 'ready' ? (
+            <>
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                Prop Phone Upright · {facingMode === 'user' ? 'Front' : 'Rear'} Camera
+              </p>
+              <p className="mt-0.5 text-lg font-extrabold leading-tight">
+                {phoneLevel.guidance}
+              </p>
+              {phoneLevel.hasSensor ? (
+                <div
+                  data-testid="phone-level-indicator"
+                  className="mt-1.5 inline-flex items-center gap-2 rounded-full bg-black/40 px-3 py-0.5 text-xs font-semibold"
+                >
+                  <Compass
+                    className={`h-3.5 w-3.5 ${
+                      phoneLevel.isLevel ? 'text-emerald-400' : 'text-amber-300'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Upright: {phoneLevel.pitchDeg}° · Roll: {phoneLevel.rollDeg}°
+                  </span>
+                </div>
+              ) : null}
+            </>
+          ) : phase === 'transition' ? (
+            <>
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                Captured! Next: Step {stepIndex + 1} of 4
+              </p>
+              <p className="mt-0.5 text-xl font-extrabold leading-tight">
+                {activePose.headline}
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                {retakeOnlyView
+                  ? `Retaking · ${activePose.shortLabel}`
+                  : `Step ${stepIndex + 1} of 4 · ${activePose.shortLabel}`}
+              </p>
+              <p
+                data-testid="live-coaching-headline"
+                className="mt-0.5 text-xl font-extrabold leading-tight"
+              >
+                {scanMode === 'smart' && liveFeedback
+                  ? liveFeedback.headline
+                  : activePose.headline}
+              </p>
+              {scanMode === 'smart' && trackerState === 'loading' ? (
+                <p className="mt-1 text-xs text-slate-300">
+                  Warming up on-device pose tracker...
+                </p>
+              ) : scanMode === 'smart' && trackerState === 'error' ? (
+                <p className="mt-1 text-xs text-amber-300">
+                  Live pose tracker unavailable — switch to Simple Timer below.
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Camera Viewport (3:4 mobile portrait aspect) */}
-      <div className="relative mx-auto aspect-[3/4] max-h-[68vh] w-full max-w-md overflow-hidden bg-black">
-        {/* Mirrored live preview for comfortable self-positioning */}
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className="h-full w-full -scale-x-100 object-cover"
-        />
-
-        {/* Subtle Framing Guide Overlay */}
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-between p-4">
-          <div className="w-full rounded-xl bg-slate-950/75 px-4 py-2.5 text-center backdrop-blur-xs">
-            {phase === 'ready' ? (
-              <>
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                  Prop Phone Upright · Front Camera
-                </p>
-                <p className="mt-0.5 text-sm font-bold text-white">
-                  Step back until head to feet fit inside the frame
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-                  Step {stepIndex + 1} of 4 · {currentPose.shortLabel}
-                </p>
-                <p className="mt-0.5 text-base font-bold text-white">{currentPose.headline}</p>
-                <p className="mt-0.5 text-xs text-slate-200">{currentPose.instruction}</p>
-              </>
-            )}
+      {/* Center Giant Countdown Ring (readable from 3 meters away) */}
+      <div className="pointer-events-none relative z-10 flex flex-1 items-center justify-center">
+        {phase === 'scanning' && countdownLeft !== null ? (
+          <div className="relative flex h-36 w-36 items-center justify-center rounded-full bg-black/70 backdrop-blur-xs">
+            <svg viewBox="0 0 120 120" className="absolute inset-0 h-full w-full -rotate-90">
+              <circle
+                cx="60"
+                cy="60"
+                r="54"
+                fill="none"
+                stroke="rgba(255,255,255,0.2)"
+                strokeWidth="7"
+              />
+              <circle
+                cx="60"
+                cy="60"
+                r="54"
+                fill="none"
+                stroke="#34D399"
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringCircumference * (1 - ringProgress)}
+                className="transition-all duration-300"
+              />
+            </svg>
+            <span
+              data-testid="countdown-value"
+              className="text-7xl font-black tabular-nums text-white"
+            >
+              {countdownLeft}
+            </span>
           </div>
-
-          {/* Center Silhouette Box + Big Readable Countdown */}
-          <div className="relative flex h-[62%] w-[58%] items-center justify-center rounded-3xl border-2 border-dashed border-white/45">
-            {phase === 'countdown' ? (
-              <div className="flex flex-col items-center">
-                <div
-                  data-testid="countdown-value"
-                  className="flex h-28 w-28 items-center justify-center rounded-full bg-slate-950/80 text-6xl font-extrabold tabular-nums text-white ring-4 ring-emerald-400"
-                >
-                  {secondsLeft}
-                </div>
-                {paused ? (
-                  <span className="mt-2 rounded-full bg-amber-500 px-3 py-0.5 text-xs font-bold text-slate-950">
-                    Paused
-                  </span>
-                ) : null}
-              </div>
-            ) : phase === 'transition' ? (
-              <div className="rounded-2xl bg-emerald-600/90 px-4 py-2.5 text-center text-sm font-bold text-white shadow-lg">
-                Captured! Next: {currentPose.shortLabel}
-              </div>
-            ) : (
-              <span className="rounded-full bg-slate-950/60 px-3 py-1 text-xs font-medium text-white/90">
-                Full body inside box
-              </span>
-            )}
+        ) : phase === 'transition' ? (
+          <div className="rounded-2xl bg-emerald-600/95 px-6 py-4 text-center shadow-xl">
+            <CheckCircle2 className="mx-auto h-8 w-8 text-white" aria-hidden="true" />
+            <p className="mt-1 text-lg font-extrabold text-white">Captured!</p>
           </div>
-
-          <div className="h-2" />
-        </div>
-
-        {/* Shutter Flash */}
-        {shutterFlash ? (
-          <div className="pointer-events-none absolute inset-0 bg-white/85 transition-opacity" />
         ) : null}
       </div>
 
-      {/* Bottom Action Bar */}
-      <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-800 bg-slate-950 px-4 py-4">
+      {/* Bottom Controls */}
+      <div className="relative z-10 flex flex-col items-center gap-3 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-4 pb-6 pt-6">
+        {/* Live Mode Switcher (Smart Auto vs Simple Timer) */}
+        <div
+          role="group"
+          aria-label="In-scanner mode toggle"
+          className="inline-flex rounded-full bg-slate-900/90 p-1 text-xs ring-1 ring-white/15"
+        >
+          <button
+            type="button"
+            aria-pressed={scanMode === 'smart'}
+            onClick={() => handleSwitchModeInScanner('smart')}
+            className={
+              scanMode === 'smart'
+                ? 'inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1 font-bold text-slate-950'
+                : 'inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold text-slate-300'
+            }
+          >
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            Smart Auto
+          </button>
+          <button
+            type="button"
+            aria-pressed={scanMode === 'timer'}
+            onClick={() => handleSwitchModeInScanner('timer')}
+            className={
+              scanMode === 'timer'
+                ? 'inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1 font-bold text-slate-950'
+                : 'inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold text-slate-300'
+            }
+          >
+            <Timer className="h-3 w-3" aria-hidden="true" />
+            Simple Timer
+          </button>
+        </div>
+
         {phase === 'ready' ? (
           <button
             type="button"
-            onClick={handleStartSequence}
-            className="inline-flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-[#10B981] px-6 py-3 text-sm font-bold text-slate-950 shadow-sm hover:bg-emerald-400"
+            onClick={handleStartScan}
+            className="inline-flex w-full max-w-sm items-center justify-center gap-2 rounded-2xl bg-[#10B981] px-6 py-4 text-base font-extrabold text-slate-950 shadow-lg hover:bg-emerald-400"
           >
-            <Camera className="h-4 w-4" aria-hidden="true" />
-            I&apos;m Ready — Start Capture ({countdownDuration}s)
+            <Camera className="h-5 w-5" aria-hidden="true" />
+            I&apos;m Ready — Start Auto-Scan
           </button>
         ) : (
-          <>
+          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setPaused((p) => !p)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800/90 px-4 py-2.5 text-xs font-bold text-white ring-1 ring-white/15 hover:bg-slate-700"
             >
               {paused ? (
                 <>
@@ -626,14 +1270,27 @@ export function GuidedCameraCapture({
             </button>
             <button
               type="button"
-              onClick={handleCancelCamera}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              onClick={() => void executeShutterCapture()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-slate-200"
+            >
+              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              Snap Now
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelScanner}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900/90 px-4 py-2.5 text-xs font-semibold text-slate-300 ring-1 ring-white/15 hover:bg-slate-800"
             >
               Cancel
             </button>
-          </>
+          </div>
         )}
       </div>
-    </section>
+
+      {/* White Shutter Flash */}
+      {shutterFlash ? (
+        <div className="pointer-events-none absolute inset-0 z-20 bg-white/85" />
+      ) : null}
+    </div>
   );
 }
