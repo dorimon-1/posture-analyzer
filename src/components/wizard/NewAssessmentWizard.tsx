@@ -18,6 +18,13 @@ import {
   SlidersHorizontal,
   Upload,
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nProvider';
+import {
+  getLocalizedDeviationTitle,
+  getLocalizedSeverityLabel,
+  getLocalizedViewLabel,
+  interpolate,
+} from '../../lib/i18n/locales';
 import { LandmarkEditor } from '../posture/LandmarkEditor';
 import { normalizeImageToCanvas, renderBlurredJpeg } from '../../lib/cv/image-preprocess';
 import { detectPoseOnCanvas } from '../../lib/cv/pose-detector';
@@ -40,7 +47,7 @@ import { validateViewPose } from '../../lib/posture/validate-pose';
 import { uploadPhotoBlob } from '../../lib/storage/client-upload';
 import { CaptureChecklist } from './CaptureChecklist';
 import { GuidedCameraCapture } from './GuidedCameraCapture';
-import { PhotoSlotCard, VIEW_LABELS, type PhotoSlotState } from './PhotoSlotCard';
+import { PhotoSlotCard, type PhotoSlotState } from './PhotoSlotCard';
 
 export interface NewAssessmentWizardProps {
   userId: string;
@@ -55,12 +62,6 @@ interface CachedViewUpload {
   pathname: string;
   byteSize: number;
 }
-
-const STEPS: ReadonlyArray<{ step: WizardStep; label: string }> = [
-  { step: 1, label: '1. Upload 4 Photos' },
-  { step: 2, label: '2. Verify & Adjust Landmarks' },
-  { step: 3, label: '3. Save Report' },
-];
 
 function createEmptySlot(view: ViewType): PhotoSlotState {
   return {
@@ -274,6 +275,8 @@ function scoreColorClass(score: number): string {
 
 export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
   const router = useRouter();
+  const { locale, dir, messages } = useI18n();
+  const t = messages.wizard;
   const initialDateRef = useRef<string>(todayDateInputValue());
   const draftIdRef = useRef<string>(generateDraftId());
   const slotSeqRef = useRef<Record<ViewType, number>>({
@@ -450,7 +453,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
         return;
       }
       const message =
-        err instanceof Error ? err.message : 'Unable to process this photo. Please try another.';
+        err instanceof Error ? err.message : t.slot.processingError;
       setSlots((prev) => ({
         ...prev,
         [view]: {
@@ -600,7 +603,11 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
       for (const view of VIEW_TYPES) {
         const slot = slots[view];
         if (!slot.unblurredCanvas) {
-          throw new Error(`Missing normalized image for ${VIEW_LABELS[view]} view.`);
+          throw new Error(
+            interpolate(t.step3.missingImageError, {
+              view: getLocalizedViewLabel(view, locale),
+            }),
+          );
         }
 
         const cacheKey = buildUploadCacheKey(slot, faceBlurApplied, frontBlurStyle);
@@ -676,7 +683,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
       });
 
       if (!res.ok) {
-        let errMsg = `Failed to save assessment (${res.status})`;
+        let errMsg = `${t.step3.saveFailed} (${res.status})`;
         try {
           const data = (await res.json()) as { error?: string };
           if (data.error) errMsg = data.error;
@@ -689,7 +696,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
       const created = (await res.json()) as { id: string };
       router.push(`/assessments/${created.id}`);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Failed to save assessment.');
+      setSaveError(err instanceof Error ? err.message : t.step3.saveFailed);
       setSaving(false);
     }
   }
@@ -699,21 +706,23 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
     0,
   );
 
+  const steps: ReadonlyArray<{ step: WizardStep; label: string }> = [
+    { step: 1, label: t.steps.step1 },
+    { step: 2, label: t.steps.step2 },
+    { step: 3, label: t.steps.step3 },
+  ];
+
   return (
     <div className="space-y-6">
       {/* Page Heading & 3-Step Progress Indicator */}
       <div className="flex flex-col gap-4 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-5 shadow-xs md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-[#0F172A]">
-            New Standing Posture Assessment
-          </h1>
-          <p className="mt-0.5 text-sm text-[#64748B]">
-            Private, on-device landmark detection with deterministic 10-point biomechanical scoring.
-          </p>
+          <h1 className="text-xl font-bold tracking-tight text-[#0F172A]">{t.title}</h1>
+          <p className="mt-0.5 text-sm text-[#64748B]">{t.subtitle}</p>
         </div>
 
-        <nav aria-label="Assessment wizard progress" className="flex flex-wrap items-center gap-2">
-          {STEPS.map((item, idx) => {
+        <nav aria-label={t.progressAria} className="flex flex-wrap items-center gap-2">
+          {steps.map((item, idx) => {
             const isCurrent = step === item.step;
             const isComplete = step > item.step;
             return (
@@ -733,9 +742,9 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   ) : null}
                   {item.label}
                 </span>
-                {idx < STEPS.length - 1 ? (
+                {idx < steps.length - 1 ? (
                   <span aria-hidden="true" className="hidden text-xs text-slate-300 sm:inline">
-                    →
+                    {dir === 'rtl' ? '←' : '→'}
                   </span>
                 ) : null}
               </div>
@@ -758,7 +767,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div
               role="group"
-              aria-label="Photo input method"
+              aria-label={t.inputMethodAria}
               className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-1 shadow-xs"
             >
               <button
@@ -772,7 +781,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                 }
               >
                 <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                Guided Front Camera
+                {t.modeCamera}
               </button>
               <button
                 type="button"
@@ -785,7 +794,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                 }
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                Upload 4 Photos
+                {t.modeUpload}
               </button>
             </div>
           </div>
@@ -823,14 +832,14 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
               {allViewsValid ? (
                 <>
                   <CheckCircle2 className="h-4 w-4 text-[#10B981]" aria-hidden="true" />
-                  <span className="font-semibold text-[#0F172A]">
-                    All 4 views validated — ready to verify landmarks.
-                  </span>
+                  <span className="font-semibold text-[#0F172A]">{t.allViewsValid}</span>
                 </>
               ) : (
                 <span className="text-[#64748B]">
-                  <strong className="font-semibold text-[#0F172A]">{validCount} of 4</strong> views
-                  validated. Upload and resolve any blocking issues to continue.
+                  <strong className="font-semibold text-[#0F172A]">
+                    {interpolate(t.viewsValidatedPrefix, { count: validCount })}
+                  </strong>{' '}
+                  {t.viewsValidatedSuffix}
                 </span>
               )}
             </div>
@@ -841,8 +850,8 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
               onClick={() => setStep(2)}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 py-2.5 text-sm font-semibold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
             >
-              Review Landmarks
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              {t.reviewLandmarks}
+              <ArrowRight className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -856,10 +865,10 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
             <div className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-xs">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#64748B]">
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                Capture Views
+                {t.step2.captureViews}
               </div>
 
-              <div role="tablist" aria-label="Posture views" className="mt-3 space-y-1.5">
+              <div role="tablist" aria-label={t.step2.postureViewsAria} className="mt-3 space-y-1.5">
                 {VIEW_TYPES.map((view) => {
                   const slot = slots[view];
                   const isActive = activeView === view;
@@ -875,8 +884,8 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                       onClick={() => setActiveView(view)}
                       className={
                         isActive
-                          ? 'flex w-full items-center justify-between rounded-xl bg-[#0F172A] px-3 py-2.5 text-left text-sm font-semibold text-[#FFFFFF] transition-colors'
-                          : 'flex w-full items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-left text-sm font-medium text-[#0F172A] transition-colors hover:bg-slate-100'
+                          ? 'flex w-full items-center justify-between rounded-xl bg-[#0F172A] px-3 py-2.5 text-start text-sm font-semibold text-[#FFFFFF] transition-colors'
+                          : 'flex w-full items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 text-start text-sm font-medium text-[#0F172A] transition-colors hover:bg-slate-100'
                       }
                     >
                       <span className="flex items-center gap-2">
@@ -886,7 +895,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                             isValid ? 'bg-[#10B981]' : 'bg-rose-500'
                           }`}
                         />
-                        {VIEW_LABELS[view]}
+                        {getLocalizedViewLabel(view, locale)}
                       </span>
                       {overridesLen > 0 ? (
                         <span
@@ -896,7 +905,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                               : 'rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700'
                           }
                         >
-                          {overridesLen} edited
+                          {interpolate(messages.common.editedCount, { count: overridesLen })}
                         </span>
                       ) : null}
                     </button>
@@ -909,12 +918,12 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
             <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-xs">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#64748B]">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
-                Privacy & Photo Controls
+                {t.step2.privacyControls}
               </div>
 
               <div className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                 <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold text-[#0F172A]">
-                  <span>Blur face before upload</span>
+                  <span>{messages.checklist.blurFaceLabel}</span>
                   <input
                     type="checkbox"
                     checked={faceBlurApplied}
@@ -930,13 +939,13 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                       : 'text-[11px] font-medium text-amber-800'
                   }
                 >
-                  {faceBlurApplied ? 'Face Blur: ON (applied before upload)' : 'Face Blur: OFF'}
+                  {faceBlurApplied ? messages.checklist.faceBlurOn : messages.checklist.faceBlurOff}
                 </p>
 
                 {faceBlurApplied ? (
                   <div
                     role="group"
-                    aria-label="Front face blur preset"
+                    aria-label={messages.checklist.blurStylePresetAria}
                     className="grid grid-cols-2 gap-1 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-0.5 text-[11px]"
                   >
                     <button
@@ -949,7 +958,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                           : 'rounded-md px-2 py-1 font-medium text-[#64748B] hover:text-[#0F172A]'
                       }
                     >
-                      Full face
+                      {messages.checklist.fullFace}
                     </button>
                     <button
                       type="button"
@@ -961,7 +970,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                           : 'rounded-md px-2 py-1 font-medium text-[#64748B] hover:text-[#0F172A]'
                       }
                     >
-                      Eye strip
+                      {messages.checklist.eyeStrip}
                     </button>
                   </div>
                 ) : null}
@@ -975,7 +984,9 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:opacity-40"
                 >
                   <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Mirror Flip ({VIEW_LABELS[activeView]})
+                  {interpolate(t.step2.mirrorFlipView, {
+                    view: getLocalizedViewLabel(activeView, locale),
+                  })}
                 </button>
 
                 <button
@@ -985,7 +996,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:opacity-40"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Reset All Landmarks
+                  {t.step2.resetAllLandmarks}
                 </button>
 
                 <button
@@ -993,8 +1004,8 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   onClick={() => setStep(1)}
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A]"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  Back to Photos
+                  <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
+                  {t.step2.backToPhotos}
                 </button>
               </div>
             </div>
@@ -1002,13 +1013,13 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
 
           {/* Center Column: Interactive LandmarkEditor */}
           <section
-            aria-label="Interactive landmark editor"
+            aria-label={t.step2.editorSectionAria}
             className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-xs lg:col-span-5"
           >
             {activeSlot.status === 'detecting' ? (
               <div className="flex aspect-[3/4] flex-col items-center justify-center gap-2 rounded-xl bg-[#F8FAFC]">
                 <Loader2 className="h-6 w-6 animate-spin text-[#0F172A]" aria-hidden="true" />
-                <p className="text-xs font-medium text-[#64748B]">Re-detecting landmarks...</p>
+                <p className="text-xs font-medium text-[#64748B]">{t.step2.redetecting}</p>
               </div>
             ) : (
               <LandmarkEditor
@@ -1040,10 +1051,10 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
           <aside className="space-y-4 lg:col-span-4">
             <div className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-5 shadow-xs">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[#0F172A]">Live Analysis Preview</h2>
+                <h2 className="text-sm font-semibold text-[#0F172A]">{t.step2.livePreviewTitle}</h2>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
                   <CheckCircle2 className="h-3 w-3 text-[#10B981]" aria-hidden="true" />
-                  {validCount}/4 Views Valid
+                  {interpolate(t.step2.viewsValidBadge, { count: validCount })}
                 </span>
               </div>
 
@@ -1053,7 +1064,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   <div className="mt-4 flex items-baseline justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5">
                     <div>
                       <p className="text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
-                        Estimated Posture Score
+                        {t.step2.estimatedScore}
                       </p>
                       <p
                         data-testid="live-analysis-score"
@@ -1064,10 +1075,12 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                         {liveAnalysis.score.toFixed(1)}%
                       </p>
                     </div>
-                    <div className="text-right">
+                    <div className="text-end">
                       <span className="inline-flex items-center rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] ring-1 ring-inset ring-[#E2E8F0]">
                         {liveAnalysis.deviationsCount}{' '}
-                        {liveAnalysis.deviationsCount === 1 ? 'deviation' : 'deviations'}
+                        {liveAnalysis.deviationsCount === 1
+                          ? messages.common.deviationSingular
+                          : messages.common.deviationPlural}
                       </span>
                     </div>
                   </div>
@@ -1080,8 +1093,9 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                         aria-hidden="true"
                       />
                       <span>
-                        Camera tilt ~{Math.abs(liveAnalysis.estimatedCameraRollDeg).toFixed(1)}°
-                        auto-compensated across front & back views.
+                        {interpolate(t.step2.cameraTiltWarning, {
+                          deg: Math.abs(liveAnalysis.estimatedCameraRollDeg).toFixed(1),
+                        })}
                       </span>
                     </div>
                   ) : null}
@@ -1089,7 +1103,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   {/* Live 10-deviation angle list */}
                   <div className="mt-4">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                      Live Biomechanical Angles
+                      {t.step2.liveAnglesTitle}
                     </p>
                     <ul className="mt-2 max-h-60 divide-y divide-[#E2E8F0] overflow-y-auto rounded-xl border border-[#E2E8F0]">
                       {liveAnalysis.deviations.map((dev) => {
@@ -1102,23 +1116,23 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                                 setSelectedDeviationId(isSelected ? null : dev.id);
                                 setActiveView(dev.primaryView);
                               }}
-                              className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${
+                              className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-start text-xs transition-colors ${
                                 isSelected ? 'bg-slate-100' : 'bg-[#FFFFFF] hover:bg-[#F8FAFC]'
                               }`}
                             >
                               <span className="truncate font-medium text-[#0F172A]">
-                                {dev.title}
+                                {getLocalizedDeviationTitle(dev.id, dev.direction, locale)}
                               </span>
                               <span className="flex shrink-0 items-center gap-2">
                                 <span className="font-mono text-[11px] font-semibold tabular-nums text-[#0F172A]">
                                   {dev.absMetricDeg.toFixed(1)}°
                                 </span>
                                 <span
-                                  className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ring-1 ring-inset ${severityBadgeClass(
+                                  className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${severityBadgeClass(
                                     dev.severity,
                                   )}`}
                                 >
-                                  {dev.severity}
+                                  {getLocalizedSeverityLabel(dev.severity, locale)}
                                 </span>
                               </span>
                             </button>
@@ -1137,7 +1151,8 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                     htmlFor="assessment-label"
                     className="block text-xs font-semibold text-[#0F172A]"
                   >
-                    Assessment Label <span className="font-normal text-[#64748B]">(optional)</span>
+                    {t.step2.labelField}{' '}
+                    <span className="font-normal text-[#64748B]">{messages.common.optional}</span>
                   </label>
                   <input
                     id="assessment-label"
@@ -1145,7 +1160,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                     maxLength={120}
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
-                    placeholder="e.g., Baseline — Week 1"
+                    placeholder={t.step2.labelPlaceholder}
                     className="mt-1 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none"
                   />
                 </div>
@@ -1155,7 +1170,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                     htmlFor="assessment-date"
                     className="block text-xs font-semibold text-[#0F172A]"
                   >
-                    Capture Date
+                    {t.step2.captureDateField}
                   </label>
                   <input
                     id="assessment-date"
@@ -1171,7 +1186,8 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                     htmlFor="assessment-notes"
                     className="block text-xs font-semibold text-[#0F172A]"
                   >
-                    Notes <span className="font-normal text-[#64748B]">(optional)</span>
+                    {t.step2.notesField}{' '}
+                    <span className="font-normal text-[#64748B]">{messages.common.optional}</span>
                   </label>
                   <textarea
                     id="assessment-notes"
@@ -1179,7 +1195,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                     maxLength={2000}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Footwear, time of day, or training context..."
+                    placeholder={t.step2.notesPlaceholder}
                     className="mt-1 w-full resize-none rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none"
                   />
                 </div>
@@ -1192,7 +1208,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                 className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 py-2.5 text-sm font-semibold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
               >
                 <Save className="h-4 w-4" aria-hidden="true" />
-                Save Assessment
+                {t.step2.saveAssessment}
               </button>
             </div>
           </aside>
@@ -1202,7 +1218,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
       {/* STEP 3: Save Report (Blur-Before-Upload & Persistence Status) */}
       {step === 3 ? (
         <section
-          aria-label="Saving posture assessment"
+          aria-label={t.step3.savingSectionAria}
           className="mx-auto max-w-xl rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 shadow-xs"
         >
           <div className="flex items-center gap-3">
@@ -1217,12 +1233,10 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
             )}
             <div>
               <h2 className="text-base font-semibold text-[#0F172A]">
-                {saveError ? 'Upload interrupted' : 'Saving your posture report...'}
+                {saveError ? t.step3.uploadInterrupted : t.step3.savingTitle}
               </h2>
               <p className="text-xs text-[#64748B]">
-                {faceBlurApplied
-                  ? 'Face blur is baked locally into each JPEG before uploading to private storage.'
-                  : 'Encoding JPEGs and uploading to private storage.'}
+                {faceBlurApplied ? t.step3.savingBlurSubtitle : t.step3.savingPlainSubtitle}
               </p>
             </div>
           </div>
@@ -1235,32 +1249,36 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   key={view}
                   className="flex items-center justify-between px-4 py-2.5 text-xs"
                 >
-                  <span className="font-semibold text-[#0F172A]">{VIEW_LABELS[view]}</span>
+                  <span className="font-semibold text-[#0F172A]">
+                    {getLocalizedViewLabel(view, locale)}
+                  </span>
                   <span className="flex items-center gap-1.5 font-medium">
                     {st === 'done' ? (
                       <>
                         <CheckCircle2 className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
-                        <span className="text-emerald-700">Uploaded</span>
+                        <span className="text-emerald-700">{t.step3.statusUploaded}</span>
                       </>
                     ) : st === 'rendering' ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F172A]" aria-hidden="true" />
                         <span className="text-[#0F172A]">
-                          {faceBlurApplied && view !== 'back' ? 'Applying face blur...' : 'Encoding JPEG...'}
+                          {faceBlurApplied && view !== 'back'
+                            ? t.step3.statusApplyingBlur
+                            : t.step3.statusEncoding}
                         </span>
                       </>
                     ) : st === 'uploading' ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F172A]" aria-hidden="true" />
-                        <span className="text-[#0F172A]">Uploading...</span>
+                        <span className="text-[#0F172A]">{t.step3.statusUploading}</span>
                       </>
                     ) : st === 'failed' ? (
                       <>
                         <AlertCircle className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
-                        <span className="text-rose-700">Failed</span>
+                        <span className="text-rose-700">{t.step3.statusFailed}</span>
                       </>
                     ) : (
-                      <span className="text-[#64748B]">Queued</span>
+                      <span className="text-[#64748B]">{t.step3.statusQueued}</span>
                     )}
                   </span>
                 </li>
@@ -1285,8 +1303,8 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  Back to Landmarks
+                  <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
+                  {t.step3.backToLandmarks}
                 </button>
                 <button
                   type="button"
@@ -1294,7 +1312,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-[#FFFFFF] hover:bg-slate-800"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Retry Save
+                  {t.step3.retrySave}
                 </button>
               </div>
             </div>

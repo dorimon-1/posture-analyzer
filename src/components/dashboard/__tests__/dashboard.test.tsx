@@ -77,6 +77,7 @@ vi.mock('@/lib/pdf/export-pdf', () => ({
   exportAssessmentPdf: (...args: unknown[]) => exportAssessmentPdfMock(...args),
 }));
 
+import { I18nProvider } from '@/components/i18n/I18nProvider';
 import { ScoreTrendChart } from '../ScoreTrendChart';
 import { AssessmentHistoryList } from '../AssessmentHistoryList';
 import DashboardPage from '@/app/page';
@@ -493,5 +494,37 @@ describe('DashboardPage (src/app/page.tsx)', () => {
     });
     // Row remains intact when API fails
     expect(queryByText('Week 4')).not.toBeNull();
+  });
+
+  it('renders ScoreTrendChart and AssessmentHistoryList in Hebrew while keeping SVG chart container dir="ltr"', () => {
+    const { container, getByText, getByTestId, getByPlaceholderText } = render(
+      <I18nProvider initialLocale="he">
+        <ScoreTrendChart points={sampleTrend} />
+        <AssessmentHistoryList initialItems={sampleItems} initialTotal={3} latestTrend={sampleTrend} />
+      </I18nProvider>,
+    );
+
+    // ScoreTrendChart Hebrew UI
+    expect(getByText('התקדמות לאורך זמן')).toBeTruthy();
+    expect(getByText('מגמת ציון היציבה')).toBeTruthy();
+    expect(getByText('מיטבי ≥85%')).toBeTruthy();
+    expect(getByText('לחצו על כל נקודה לפתיחת הדוח')).toBeTruthy();
+
+    // SVG chart container stays dir="ltr" for chronological left-to-right rendering
+    const chartSvg = container.querySelector('svg[role="img"]');
+    expect(chartSvg?.parentElement?.getAttribute('dir')).toBe('ltr');
+
+    // Hover point renders Hebrew deviation word in tooltip
+    const circles = container.querySelectorAll('circle');
+    fireEvent.mouseEnter(circles[0]);
+    expect(getByTestId('trend-tooltip').textContent).toContain('10 סטיות');
+
+    // AssessmentHistoryList Hebrew UI
+    expect(getByText('היסטוריית בדיקות')).toBeTruthy();
+    expect(getByPlaceholderText('חיפוש לפי שם או הערות...')).toBeTruthy();
+    const firstRow = container.querySelectorAll('[data-testid="assessment-row"]')[0] as HTMLElement;
+    expect(within(firstRow).getByRole('link', { name: 'צפייה' })).toBeTruthy();
+    expect(within(firstRow).getByRole('link', { name: 'השוואה' })).toBeTruthy();
+    expect(within(firstRow).getByRole('button', { name: 'מחיקת Week 4' })).toBeTruthy();
   });
 });

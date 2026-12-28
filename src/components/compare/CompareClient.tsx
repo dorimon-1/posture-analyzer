@@ -13,24 +13,30 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { useI18n } from '@/components/i18n/I18nProvider';
 import { AnnotatedPhoto } from '@/components/posture/AnnotatedPhoto';
 import {
   formatSignedDeg,
   SEVERITY_BADGE_CLASSES,
-  SEVERITY_LABELS,
-  VIEW_DISPLAY_LABELS,
 } from '@/components/report/DeviationCard';
 import type {
   AssessmentDetail,
   AssessmentSummary,
   CompareAssessmentsResult,
 } from '@/lib/api/assessment-schemas';
+import {
+  formatLocalizedDate,
+  getLocalizedDeviationTitle,
+  getLocalizedFindingText,
+  getLocalizedSeverityLabel,
+  getLocalizedViewLabel,
+  interpolate,
+} from '@/lib/i18n/locales';
 import type {
   AssessmentComparison,
   DeviationComparisonStatus,
   DeviationDelta,
 } from '@/lib/posture/compare';
-import { NON_DIAGNOSTIC_DISCLAIMER } from '@/lib/posture/educational-copy';
 import { getScoreBand } from '@/lib/posture/thresholds';
 import type { DeviationId } from '@/lib/posture/types';
 
@@ -48,42 +54,11 @@ const SCORE_BAND_COLOR: Record<'green' | 'amber' | 'red', string> = {
   red: '#DC2626',
 };
 
-const DELTA_STATUS_STYLES: Record<
-  DeviationComparisonStatus,
-  { badge: string; label: string }
-> = {
-  improved: {
-    badge: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
-    label: 'Improved',
-  },
-  unchanged: {
-    badge: 'bg-slate-100 text-slate-600 ring-slate-200',
-    label: 'Unchanged',
-  },
-  worsened: {
-    badge: 'bg-red-50 text-red-700 ring-red-200',
-    label: 'Worsened',
-  },
+const DELTA_STATUS_BADGE_CLASSES: Record<DeviationComparisonStatus, string> = {
+  improved: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  unchanged: 'bg-slate-100 text-slate-600 ring-slate-200',
+  worsened: 'bg-red-50 text-red-700 ring-red-200',
 };
-
-function formatShortDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(d);
-}
-
-function formatOptionLabel(item: {
-  label: string | null;
-  takenAt: string;
-  overallScore: number;
-}): string {
-  const title = item.label?.trim() || 'Untitled Assessment';
-  return `${title} — ${formatShortDate(item.takenAt)} (${item.overallScore.toFixed(1)}%)`;
-}
 
 function computeDaysApart(isoA: string, isoB: string): number | null {
   const tA = new Date(isoA).getTime();
@@ -114,6 +89,9 @@ export function CompareClient({
   initialFollowUp,
   initialComparison,
 }: CompareClientProps) {
+  const { locale, dir, messages } = useI18n();
+  const arrowGlyph = dir === 'rtl' ? '←' : '→';
+
   const assessmentOptions = useMemo(() => {
     const provided = summaries ?? assessmentsList ?? [];
     if (provided.length > 0) return provided;
@@ -164,6 +142,34 @@ export function CompareClient({
     return improved[0] ?? null;
   }, [comparison]);
 
+  function formatShortDate(iso: string): string {
+    return formatLocalizedDate(iso, locale, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  }
+
+  function formatOptionLabel(item: {
+    label: string | null;
+    takenAt: string;
+    overallScore: number;
+  }): string {
+    const title = item.label?.trim() || messages.common.untitledAssessment;
+    return `${title} — ${formatShortDate(item.takenAt)} (${item.overallScore.toFixed(1)}%)`;
+  }
+
+  function getDeltaLocalizedTitle(rowId: DeviationId): string {
+    const b = baseline?.deviations.find((d) => d.id === rowId);
+    const f = followUp?.deviations.find((d) => d.id === rowId);
+    const direction = f?.detected
+      ? f.direction
+      : b?.detected
+        ? b.direction
+        : (f?.direction ?? 'neutral');
+    return getLocalizedDeviationTitle(rowId, direction, locale);
+  }
+
   async function loadComparison(nextA: string, nextB: string) {
     if (!nextA || !nextB) return;
     setBaselineId(nextA);
@@ -178,7 +184,7 @@ export function CompareClient({
       );
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new Error(body?.error || 'Failed to load assessment comparison');
+        throw new Error(body?.error || messages.compare.loadError);
       }
       const data = (await res.json()) as CompareAssessmentsResult;
       setBaseline(data.baseline);
@@ -195,7 +201,7 @@ export function CompareClient({
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to load assessment comparison',
+        err instanceof Error ? err.message : messages.compare.loadError,
       );
     } finally {
       setLoading(false);
@@ -213,30 +219,30 @@ export function CompareClient({
             <GitCompareArrows className="h-6 w-6" aria-hidden="true" />
           </div>
           <h1 className="mt-4 text-2xl font-bold tracking-tight text-[#0F172A]">
-            Compare Posture Over Time
+            {messages.compare.emptyTitle}
           </h1>
           <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-[#64748B]">
             {count === 1
-              ? 'You currently have 1 saved posture assessment. Record at least 2 assessments to track score changes and compare deviations side by side.'
-              : 'You need at least 2 assessments to compare posture trends, angle deltas, and side-by-side annotated photos.'}
+              ? messages.compare.emptySingleBody
+              : messages.compare.emptyZeroBody}
           </p>
 
           {singleAssessment ? (
-            <div className="mx-auto mt-6 flex max-w-md items-center justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-left">
+            <div className="mx-auto mt-6 flex max-w-md items-center justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-start">
               <div className="flex min-w-0 items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={singleAssessment.frontThumbnailUrl}
-                  alt="Existing assessment front thumbnail"
+                  alt={messages.compare.existingThumbAlt}
                   className="h-14 w-11 shrink-0 rounded-lg border border-[#E2E8F0] object-cover"
                 />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-[#0F172A]">
-                    {singleAssessment.label || 'Untitled Assessment'}
+                    {singleAssessment.label || messages.common.untitledAssessment}
                   </p>
                   <p className="text-xs text-[#64748B]">
                     {formatShortDate(singleAssessment.takenAt)} ·{' '}
-                    {singleAssessment.overallScore.toFixed(1)}%
+                    <span dir="ltr">{singleAssessment.overallScore.toFixed(1)}%</span>
                   </p>
                 </div>
               </div>
@@ -244,7 +250,7 @@ export function CompareClient({
                 href={`/assessments/${singleAssessment.id}`}
                 className="shrink-0 text-xs font-semibold text-[#10B981] hover:text-emerald-700"
               >
-                View Report
+                {messages.compare.viewReport}
               </Link>
             </div>
           ) : null}
@@ -255,19 +261,19 @@ export function CompareClient({
               className="inline-flex items-center gap-2 rounded-lg bg-[#0F172A] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-slate-800"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              New Assessment
+              {messages.common.newAssessment}
             </Link>
             <Link
               href="/"
               className="inline-flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2.5 text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC]"
             >
-              Back to Dashboard
+              {messages.common.backToDashboard}
             </Link>
           </div>
         </section>
 
         <footer className="rounded-2xl border border-[#E2E8F0] bg-white px-5 py-4 text-center text-xs text-[#64748B]">
-          <p>{NON_DIAGNOSTIC_DISCLAIMER}</p>
+          <p>{messages.posture.disclaimer}</p>
         </footer>
       </main>
     );
@@ -293,6 +299,8 @@ export function CompareClient({
   const devDeltaImproved = comparison.deviationsCountDelta < 0;
   const devDeltaWorsened = comparison.deviationsCountDelta > 0;
 
+  const selectedTitle = selectedDelta ? getDeltaLocalizedTitle(selectedDelta.id) : '';
+
   return (
     <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
       {/* Page Header & Selectors */}
@@ -300,16 +308,16 @@ export function CompareClient({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
-              Side-by-Side Comparison
+              {messages.compare.title}
             </h1>
             <p className="mt-1 text-sm text-[#64748B]">
-              Compare any two assessments across all 10 postural checks with exact degree deltas.
+              {messages.compare.subtitle}
             </p>
           </div>
           {loading ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-[#475569]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Updating...
+              {messages.common.updating}
             </span>
           ) : null}
         </div>
@@ -321,7 +329,7 @@ export function CompareClient({
               htmlFor="compare-baseline-select"
               className="block text-xs font-semibold uppercase tracking-wider text-[#64748B]"
             >
-              Baseline
+              {messages.compare.baseline}
             </label>
             <select
               id="compare-baseline-select"
@@ -342,12 +350,12 @@ export function CompareClient({
             type="button"
             onClick={() => loadComparison(followUpId, baselineId)}
             disabled={loading || !baselineId || !followUpId || baselineId === followUpId}
-            aria-label="Swap assessments"
-            title="Swap assessments"
+            aria-label={messages.compare.swapAssessments}
+            title={messages.compare.swapAssessments}
             className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-[#475569] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:opacity-50"
           >
             <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
-            <span className="md:sr-only">Swap</span>
+            <span className="md:sr-only">{messages.common.swap}</span>
           </button>
 
           <div>
@@ -355,7 +363,7 @@ export function CompareClient({
               htmlFor="compare-current-select"
               className="block text-xs font-semibold uppercase tracking-wider text-[#64748B]"
             >
-              Current
+              {messages.compare.current}
             </label>
             <select
               id="compare-current-select"
@@ -382,14 +390,14 @@ export function CompareClient({
 
       {/* 3-Card KPI Summary Row */}
       <section
-        aria-label="Comparison summary metrics"
+        aria-label={messages.compare.summaryMetricsAria}
         className="grid grid-cols-1 gap-4 md:grid-cols-3"
       >
         {/* KPI 1: Overall Score Delta */}
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-              Overall Score
+              {messages.compare.overallScore}
             </span>
             <span
               data-testid="score-delta-pill"
@@ -408,15 +416,19 @@ export function CompareClient({
               ) : (
                 <Minus className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {scoreDeltaFormatted}
+              <span dir="ltr">{scoreDeltaFormatted}</span>
             </span>
           </div>
           <div className="mt-3 flex items-baseline gap-2.5">
-            <span className="text-xl font-semibold text-[#64748B]">
+            <span dir="ltr" className="text-xl font-semibold text-[#64748B]">
               {baseline.overallScore.toFixed(1)}%
             </span>
-            <ArrowRight className="h-4 w-4 text-[#94A3B8]" aria-hidden="true" />
+            <ArrowRight
+              className={`h-4 w-4 text-[#94A3B8] ${dir === 'rtl' ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
             <span
+              dir="ltr"
               className="text-3xl font-bold tracking-tight"
               style={{
                 color: SCORE_BAND_COLOR[getScoreBand(followUp.overallScore)],
@@ -427,8 +439,13 @@ export function CompareClient({
           </div>
           <p className="mt-1.5 text-xs text-[#64748B]">
             {daysApart !== null
-              ? `${daysApart} ${daysApart === 1 ? 'day' : 'days'} between captures`
-              : `${formatShortDate(baseline.takenAt)} → ${formatShortDate(followUp.takenAt)}`}
+              ? interpolate(
+                  daysApart === 1
+                    ? messages.compare.daysApartSingular
+                    : messages.compare.daysApartPlural,
+                  { count: daysApart },
+                )
+              : `${formatShortDate(baseline.takenAt)} ${arrowGlyph} ${formatShortDate(followUp.takenAt)}`}
           </p>
         </div>
 
@@ -436,9 +453,10 @@ export function CompareClient({
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-              Deviations Found
+              {messages.compare.deviationsFound}
             </span>
             <span
+              dir="ltr"
               className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${
                 devDeltaImproved
                   ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
@@ -454,15 +472,19 @@ export function CompareClient({
           </div>
           <div className="mt-3 flex items-baseline gap-2.5">
             <span className="text-3xl font-bold tracking-tight text-[#0F172A]">
-              {baseline.deviationsCount} → {followUp.deviationsCount}
+              {baseline.deviationsCount} {arrowGlyph} {followUp.deviationsCount}
             </span>
           </div>
           <p className="mt-1.5 text-xs text-[#64748B]">
             {devDeltaImproved
-              ? `${Math.abs(comparison.deviationsCountDelta)} fewer detected checks`
+              ? interpolate(messages.compare.fewerChecks, {
+                  count: Math.abs(comparison.deviationsCountDelta),
+                })
               : devDeltaWorsened
-                ? `${comparison.deviationsCountDelta} additional detected checks`
-                : 'Same number of detected checks'}
+                ? interpolate(messages.compare.additionalChecks, {
+                    count: comparison.deviationsCountDelta,
+                  })
+                : messages.compare.sameChecks}
           </p>
         </div>
 
@@ -470,7 +492,7 @@ export function CompareClient({
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-              Biggest Improvement
+              {messages.compare.biggestImprovement}
             </span>
             <Award className="h-4 w-4 text-[#10B981]" aria-hidden="true" />
           </div>
@@ -478,26 +500,33 @@ export function CompareClient({
             <button
               type="button"
               onClick={() => setSelectedId(biggestImprovement.id)}
-              className="mt-3 block w-full text-left focus:outline-none"
+              className="mt-3 block w-full text-start focus:outline-none"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-lg font-bold text-[#0F172A] hover:text-[#10B981]">
-                  {biggestImprovement.title}
+                  {getDeltaLocalizedTitle(biggestImprovement.id)}
                 </span>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                <span
+                  dir="ltr"
+                  className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200"
+                >
                   {formatSignedDeg(biggestImprovement.absDeltaDeg)}
                 </span>
               </div>
               <p className="mt-1.5 font-mono text-xs text-[#64748B]">
-                {biggestImprovement.baselineAbsDeg.toFixed(1)}° →{' '}
-                {biggestImprovement.followUpAbsDeg.toFixed(1)}° magnitude
+                {interpolate(messages.compare.magnitudeRange, {
+                  from: biggestImprovement.baselineAbsDeg.toFixed(1),
+                  to: biggestImprovement.followUpAbsDeg.toFixed(1),
+                })}
               </p>
             </button>
           ) : (
             <div className="mt-3">
-              <p className="text-lg font-bold text-[#0F172A]">Stable alignment</p>
+              <p className="text-lg font-bold text-[#0F172A]">
+                {messages.compare.stableAlignment}
+              </p>
               <p className="mt-1.5 text-xs text-[#64748B]">
-                No check reduced by 0.5° or more between these captures.
+                {messages.compare.noCheckReduced}
               </p>
             </div>
           )}
@@ -510,30 +539,32 @@ export function CompareClient({
         <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xs lg:col-span-6">
           <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC]/80 px-5 py-3.5">
             <h2 className="text-sm font-semibold text-[#0F172A]">
-              Deviation Changes
+              {messages.compare.deviationChanges}
             </h2>
             <span className="text-xs text-[#64748B]">
-              Select a row to inspect photos
+              {messages.compare.selectRowHint}
             </span>
           </div>
 
           <div className="overflow-x-auto">
             <table
               data-testid="deviation-changes-table"
-              className="w-full border-collapse text-left text-sm"
+              className="w-full border-collapse text-start text-sm"
             >
               <thead>
                 <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                  <th className="px-4 py-2.5">Deviation</th>
-                  <th className="px-3 py-2.5 text-right">Baseline</th>
-                  <th className="px-3 py-2.5 text-right">Current</th>
-                  <th className="px-4 py-2.5 text-right">Delta</th>
+                  <th className="px-4 py-2.5 text-start">{messages.compare.tableDeviation}</th>
+                  <th className="px-3 py-2.5 text-end">{messages.compare.tableBaseline}</th>
+                  <th className="px-3 py-2.5 text-end">{messages.compare.tableCurrent}</th>
+                  <th className="px-4 py-2.5 text-end">{messages.compare.tableDelta}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
                 {comparison.deviations.map((row) => {
                   const isSelected = selectedDelta?.id === row.id;
-                  const statusMeta = DELTA_STATUS_STYLES[row.status];
+                  const statusBadge = DELTA_STATUS_BADGE_CLASSES[row.status];
+                  const statusLabel = messages.compare.status[row.status];
+                  const localizedRowTitle = getDeltaLocalizedTitle(row.id);
                   return (
                     <tr
                       key={row.id}
@@ -553,27 +584,27 @@ export function CompareClient({
                       }`}
                     >
                       <td className="px-4 py-3">
-                        <div className="font-medium text-[#0F172A]">{row.title}</div>
+                        <div className="font-medium text-[#0F172A]">{localizedRowTitle}</div>
                         <div className="text-[11px] text-[#64748B]">
-                          {SEVERITY_LABELS[row.baselineSeverity]} →{' '}
-                          {SEVERITY_LABELS[row.followUpSeverity]}
+                          {getLocalizedSeverityLabel(row.baselineSeverity, locale)} {arrowGlyph}{' '}
+                          {getLocalizedSeverityLabel(row.followUpSeverity, locale)}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-xs text-[#475569]">
-                        {formatSignedDeg(row.baselineDeg)}
+                      <td className="px-3 py-3 text-end font-mono text-xs text-[#475569]">
+                        <span dir="ltr">{formatSignedDeg(row.baselineDeg)}</span>
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-[#0F172A]">
-                        {formatSignedDeg(row.followUpDeg)}
+                      <td className="px-3 py-3 text-end font-mono text-xs font-semibold text-[#0F172A]">
+                        <span dir="ltr">{formatSignedDeg(row.followUpDeg)}</span>
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-end">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusMeta.badge}`}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusBadge}`}
                         >
-                          <span className="font-mono">
+                          <span dir="ltr" className="font-mono">
                             {formatSignedDeg(row.absDeltaDeg)}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{statusMeta.label}</span>
+                          <span>{statusLabel}</span>
                         </span>
                       </td>
                     </tr>
@@ -594,22 +625,22 @@ export function CompareClient({
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC]/80 px-5 py-4">
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                    Visual Comparison
+                    {messages.compare.visualComparison}
                   </p>
                   <h2 className="mt-0.5 text-lg font-semibold text-[#0F172A]">
-                    {selectedDelta.title}
+                    {selectedTitle}
                   </h2>
                 </div>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${
-                    DELTA_STATUS_STYLES[selectedDelta.status].badge
+                    DELTA_STATUS_BADGE_CLASSES[selectedDelta.status]
                   }`}
                 >
-                  <span className="font-mono">
+                  <span dir="ltr" className="font-mono">
                     {formatSignedDeg(selectedDelta.absDeltaDeg)}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{DELTA_STATUS_STYLES[selectedDelta.status].label}</span>
+                  <span>{messages.compare.status[selectedDelta.status]}</span>
                 </span>
               </div>
 
@@ -620,9 +651,12 @@ export function CompareClient({
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-semibold text-[#0F172A]">
-                        Baseline ({formatShortDate(baseline.takenAt)})
+                        {interpolate(messages.compare.baselineDate, {
+                          date: formatShortDate(baseline.takenAt),
+                        })}
                       </span>
                       <span
+                        dir="ltr"
                         className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${
                           SEVERITY_BADGE_CLASSES[baseSelectedDev.severity]
                         }`}
@@ -633,7 +667,14 @@ export function CompareClient({
                     <div className="flex h-[320px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2">
                       <AnnotatedPhoto
                         src={baseline.views[baseSelectedDev.primaryView].photoUrl}
-                        alt={`Baseline ${selectedDelta.title} (${VIEW_DISPLAY_LABELS[baseSelectedDev.primaryView]})`}
+                        alt={interpolate(messages.compare.baselinePhotoAlt, {
+                          title: selectedTitle,
+                          view: getLocalizedViewLabel(
+                            baseSelectedDev.primaryView,
+                            locale,
+                            'display',
+                          ),
+                        })}
                         imageWidth={baseline.views[baseSelectedDev.primaryView].imageWidth}
                         imageHeight={baseline.views[baseSelectedDev.primaryView].imageHeight}
                         overlays={baseSelectedDev.overlays}
@@ -641,8 +682,8 @@ export function CompareClient({
                       />
                     </div>
                     <p className="text-[11px] text-[#64748B]">
-                      {VIEW_DISPLAY_LABELS[baseSelectedDev.primaryView]} ·{' '}
-                      {SEVERITY_LABELS[baseSelectedDev.severity]}
+                      {getLocalizedViewLabel(baseSelectedDev.primaryView, locale, 'display')} ·{' '}
+                      {getLocalizedSeverityLabel(baseSelectedDev.severity, locale)}
                     </p>
                   </div>
 
@@ -650,9 +691,12 @@ export function CompareClient({
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-semibold text-[#0F172A]">
-                        Current ({formatShortDate(followUp.takenAt)})
+                        {interpolate(messages.compare.currentDate, {
+                          date: formatShortDate(followUp.takenAt),
+                        })}
                       </span>
                       <span
+                        dir="ltr"
                         className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${
                           SEVERITY_BADGE_CLASSES[followSelectedDev.severity]
                         }`}
@@ -663,7 +707,14 @@ export function CompareClient({
                     <div className="flex h-[320px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2">
                       <AnnotatedPhoto
                         src={followUp.views[followSelectedDev.primaryView].photoUrl}
-                        alt={`Current ${selectedDelta.title} (${VIEW_DISPLAY_LABELS[followSelectedDev.primaryView]})`}
+                        alt={interpolate(messages.compare.currentPhotoAlt, {
+                          title: selectedTitle,
+                          view: getLocalizedViewLabel(
+                            followSelectedDev.primaryView,
+                            locale,
+                            'display',
+                          ),
+                        })}
                         imageWidth={followUp.views[followSelectedDev.primaryView].imageWidth}
                         imageHeight={followUp.views[followSelectedDev.primaryView].imageHeight}
                         overlays={followSelectedDev.overlays}
@@ -671,8 +722,8 @@ export function CompareClient({
                       />
                     </div>
                     <p className="text-[11px] text-[#64748B]">
-                      {VIEW_DISPLAY_LABELS[followSelectedDev.primaryView]} ·{' '}
-                      {SEVERITY_LABELS[followSelectedDev.severity]}
+                      {getLocalizedViewLabel(followSelectedDev.primaryView, locale, 'display')} ·{' '}
+                      {getLocalizedSeverityLabel(followSelectedDev.severity, locale)}
                     </p>
                   </div>
                 </div>
@@ -681,18 +732,28 @@ export function CompareClient({
                 <div className="grid grid-cols-1 gap-3 border-t border-[#E2E8F0] pt-4 sm:grid-cols-2">
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                      Baseline Finding
+                      {messages.compare.baselineFinding}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-[#334155]">
-                      {baseSelectedDev.findingText}
+                      {getLocalizedFindingText(
+                        baseSelectedDev.id,
+                        baseSelectedDev.direction,
+                        locale,
+                        baseSelectedDev.findingText,
+                      )}
                     </p>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                      Current Finding
+                      {messages.compare.currentFinding}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-[#334155]">
-                      {followSelectedDev.findingText}
+                      {getLocalizedFindingText(
+                        followSelectedDev.id,
+                        followSelectedDev.direction,
+                        locale,
+                        followSelectedDev.findingText,
+                      )}
                     </p>
                   </div>
                 </div>
@@ -703,20 +764,20 @@ export function CompareClient({
                     href={`/assessments/${baseline.id}`}
                     className="font-semibold text-[#475569] hover:text-[#0F172A]"
                   >
-                    Open Baseline Report →
+                    {messages.compare.openBaselineReport}
                   </Link>
                   <Link
                     href={`/assessments/${followUp.id}`}
                     className="font-semibold text-[#10B981] hover:text-emerald-700"
                   >
-                    Open Current Report →
+                    {messages.compare.openCurrentReport}
                   </Link>
                 </div>
               </div>
             </>
           ) : (
             <div className="p-8 text-center text-sm text-[#64748B]">
-              Select any deviation row to inspect annotated photos side by side.
+              {messages.compare.selectRowEmpty}
             </div>
           )}
         </div>
@@ -724,7 +785,7 @@ export function CompareClient({
 
       {/* Verbatim Non-Diagnostic Disclaimer Footer */}
       <footer className="rounded-2xl border border-[#E2E8F0] bg-white px-5 py-4 text-center text-xs text-[#64748B]">
-        <p>{NON_DIAGNOSTIC_DISCLAIMER}</p>
+        <p>{messages.posture.disclaimer}</p>
       </footer>
     </main>
   );

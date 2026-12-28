@@ -1,9 +1,21 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { NewAssessmentWizard } from '@/components/wizard/NewAssessmentWizard';
+import { getMessages } from '@/lib/i18n/locales';
+import { getServerLocale } from '@/lib/i18n/server';
 import { getServerSession } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await getServerLocale();
+  const t = getMessages(locale);
+  return {
+    title: `${t.wizard.title} — ${t.common.appName}`,
+    description: t.wizard.subtitle,
+  };
+}
 
 export default async function NewAssessmentPage() {
   const session = await getServerSession();

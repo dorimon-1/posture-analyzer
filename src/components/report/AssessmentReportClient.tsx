@@ -22,10 +22,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useI18n } from '@/components/i18n/I18nProvider';
 import { LandmarkEditor } from '@/components/posture/LandmarkEditor';
 import type { AssessmentDetail } from '@/lib/api/assessment-schemas';
+import {
+  formatLocalizedDate,
+  getLocalizedDeviationTitle,
+  getLocalizedFindingText,
+  getLocalizedSeverityLabel,
+  getLocalizedViewLabel,
+  interpolate,
+} from '@/lib/i18n/locales';
 import { analyzePosture } from '@/lib/posture/analyze';
-import { NON_DIAGNOSTIC_DISCLAIMER } from '@/lib/posture/educational-copy';
 import { getScoreBand } from '@/lib/posture/thresholds';
 import {
   VIEW_TYPES,
@@ -39,8 +47,6 @@ import {
   DeviationCard,
   formatSignedDeg,
   SEVERITY_BADGE_CLASSES,
-  SEVERITY_LABELS,
-  VIEW_DISPLAY_LABELS,
 } from './DeviationCard';
 
 export interface AssessmentReportClientProps {
@@ -59,25 +65,6 @@ const SCORE_BAND_PILL: Record<'green' | 'amber' | 'red', string> = {
   red: 'bg-red-50 text-red-800 ring-red-200',
 };
 
-const SHORT_VIEW_LABELS: Record<ViewType, string> = {
-  front: 'Front',
-  left_side: 'Left Side',
-  right_side: 'Right Side',
-  back: 'Back',
-};
-
-function formatAssessmentDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date);
-}
-
 function buildOverridesMap(
   assessment: AssessmentDetail,
 ): Record<ViewType, Partial<Record<LandmarkIndex, ManualOverride>>> {
@@ -93,6 +80,7 @@ export function AssessmentReportClient({
   initialAssessment,
 }: AssessmentReportClientProps) {
   const router = useRouter();
+  const { locale, dir, messages } = useI18n();
   const [assessment, setAssessment] = useState<AssessmentDetail>(initialAssessment);
   const [showEducationalCopy, setShowEducationalCopy] = useState(true);
 
@@ -175,7 +163,9 @@ export function AssessmentReportClient({
       !assessment.globalWarnings.some((w) => w.toLowerCase().includes('camera appears tilted'))
     ) {
       list.push(
-        `Estimated camera roll: ${formatSignedDeg(assessment.estimatedCameraRollDeg)} (front/back tilt auto-compensated).`,
+        interpolate(messages.report.cameraRollAdvisory, {
+          deg: formatSignedDeg(assessment.estimatedCameraRollDeg),
+        }),
       );
     }
     for (const w of assessment.globalWarnings) {
@@ -185,14 +175,14 @@ export function AssessmentReportClient({
     }
     for (const vt of VIEW_TYPES) {
       for (const w of assessment.views[vt].validationWarnings ?? []) {
-        const prefixed = `${SHORT_VIEW_LABELS[vt]}: ${w}`;
+        const prefixed = `${getLocalizedViewLabel(vt, locale, 'short')}: ${w}`;
         if (!list.includes(prefixed)) {
           list.push(prefixed);
         }
       }
     }
     return list;
-  }, [assessment]);
+  }, [assessment, locale, messages]);
 
   const scoreBand = getScoreBand(assessment.overallScore);
   const scoreColor = SCORE_BAND_COLOR[scoreBand];
@@ -252,17 +242,21 @@ export function AssessmentReportClient({
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => null);
-        throw new Error(errBody?.error || 'Failed to save landmark adjustments');
+        throw new Error(
+          errBody?.error || messages.report.landmarkDrawer.saveLandmarksFailed,
+        );
       }
       const updated = (await res.json()) as AssessmentDetail;
       setAssessment(updated);
       setDraftOverrides(buildOverridesMap(updated));
       setTouchedViews([]);
       setIsEditingLandmarks(false);
-      setStatusMessage('Landmarks updated and posture metrics recalculated.');
+      setStatusMessage(messages.report.landmarkDrawer.landmarksUpdatedStatus);
     } catch (err) {
       setLandmarkError(
-        err instanceof Error ? err.message : 'Failed to save landmark adjustments',
+        err instanceof Error
+          ? err.message
+          : messages.report.landmarkDrawer.saveLandmarksFailed,
       );
     } finally {
       setSavingLandmarks(false);
@@ -287,7 +281,9 @@ export function AssessmentReportClient({
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => null);
-        throw new Error(errBody?.error || 'Failed to reset view landmarks');
+        throw new Error(
+          errBody?.error || messages.report.landmarkDrawer.resetViewFailed,
+        );
       }
       const updated = (await res.json()) as AssessmentDetail;
       setAssessment(updated);
@@ -296,10 +292,16 @@ export function AssessmentReportClient({
         [activeEditView]: {},
       }));
       setTouchedViews((prev) => prev.filter((v) => v !== activeEditView));
-      setStatusMessage(`${VIEW_DISPLAY_LABELS[activeEditView]} reset to automatic landmarks.`);
+      setStatusMessage(
+        interpolate(messages.report.landmarkDrawer.viewResetStatus, {
+          view: getLocalizedViewLabel(activeEditView, locale, 'display'),
+        }),
+      );
     } catch (err) {
       setLandmarkError(
-        err instanceof Error ? err.message : 'Failed to reset view landmarks',
+        err instanceof Error
+          ? err.message
+          : messages.report.landmarkDrawer.resetViewFailed,
       );
     } finally {
       setResettingView(false);
@@ -325,17 +327,21 @@ export function AssessmentReportClient({
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => null);
-        throw new Error(errBody?.error || 'Failed to update assessment details');
+        throw new Error(
+          errBody?.error || messages.report.landmarkDrawer.updateMetaFailed,
+        );
       }
       const updated = (await res.json()) as AssessmentDetail;
       setAssessment(updated);
       setLabelDraft(updated.label ?? '');
       setNotesDraft(updated.notes ?? '');
       setIsEditingMeta(false);
-      setStatusMessage('Assessment label and notes saved.');
+      setStatusMessage(messages.report.landmarkDrawer.metaSavedStatus);
     } catch (err) {
       setMetaError(
-        err instanceof Error ? err.message : 'Failed to update assessment details',
+        err instanceof Error
+          ? err.message
+          : messages.report.landmarkDrawer.updateMetaFailed,
       );
     } finally {
       setSavingMeta(false);
@@ -352,7 +358,9 @@ export function AssessmentReportClient({
       await exportAssessmentPdf(assessment, { showEducationalCopy });
     } catch (err) {
       setPdfError(
-        err instanceof Error ? err.message : 'Failed to generate PDF report',
+        err instanceof Error
+          ? err.message
+          : messages.report.landmarkDrawer.exportPdfFailed,
       );
     } finally {
       setExportingPdf(false);
@@ -370,19 +378,35 @@ export function AssessmentReportClient({
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => null);
-        throw new Error(errBody?.error || 'Failed to delete assessment');
+        throw new Error(
+          errBody?.error || messages.report.landmarkDrawer.deleteFailed,
+        );
       }
       router.push('/');
       router.refresh();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : 'Failed to delete assessment');
+      setDeleteError(
+        err instanceof Error
+          ? err.message
+          : messages.report.landmarkDrawer.deleteFailed,
+      );
       setDeleting(false);
     }
   }
 
   const deviationsCountText = `${assessment.deviationsCount} ${
-    assessment.deviationsCount === 1 ? 'deviation' : 'deviations'
-  } found`;
+    assessment.deviationsCount === 1
+      ? messages.common.deviationFoundSingular
+      : messages.common.deviationFoundPlural
+  }`;
+
+  const formattedTakenAt = formatLocalizedDate(assessment.takenAt, locale, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
@@ -392,8 +416,11 @@ export function AssessmentReportClient({
           href="/"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[#64748B] transition-colors hover:text-[#0F172A]"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Back to Dashboard
+          <ArrowLeft
+            className={`h-4 w-4 ${dir === 'rtl' ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+          />
+          {messages.common.backToDashboard}
         </Link>
         {statusMessage ? (
           <div
@@ -405,8 +432,8 @@ export function AssessmentReportClient({
             <button
               type="button"
               onClick={() => setStatusMessage(null)}
-              aria-label="Dismiss notification"
-              className="ml-1 text-emerald-600 hover:text-emerald-900"
+              aria-label={messages.common.dismissNotification}
+              className="ms-1 text-emerald-600 hover:text-emerald-900"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -424,12 +451,12 @@ export function AssessmentReportClient({
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F8FAFC] px-2.5 py-1 font-medium text-[#0F172A] ring-1 ring-inset ring-[#E2E8F0]">
                   <Calendar className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
-                  {formatAssessmentDate(assessment.takenAt)}
+                  {formattedTakenAt}
                 </span>
                 {assessment.faceBlurApplied ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
                     <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    Face blurred locally
+                    {messages.report.faceBlurredLocally}
                   </span>
                 ) : null}
               </div>
@@ -437,11 +464,12 @@ export function AssessmentReportClient({
               {/* Score Hero */}
               <div className="space-y-1.5">
                 <p className="text-sm font-medium uppercase tracking-wider text-[#64748B]">
-                  Your posture score is
+                  {messages.report.scoreHeroLabel}
                 </p>
                 <div className="flex flex-wrap items-baseline gap-4">
                   <span
                     data-testid="overall-score-value"
+                    dir="ltr"
                     className="text-5xl font-bold tracking-tight sm:text-6xl"
                     style={{ color: scoreColor }}
                   >
@@ -461,10 +489,10 @@ export function AssessmentReportClient({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <h1 className="text-base font-semibold text-[#0F172A]">
-                        {assessment.label || 'Untitled Assessment'}
+                        {assessment.label || messages.common.untitledAssessment}
                       </h1>
                       <p className="whitespace-pre-wrap text-sm text-[#475569]">
-                        {assessment.notes || 'No notes recorded for this assessment.'}
+                        {assessment.notes || messages.report.noNotesRecorded}
                       </p>
                     </div>
                     <button
@@ -478,7 +506,7 @@ export function AssessmentReportClient({
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-slate-50"
                     >
                       <Pencil className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
-                      Edit Details
+                      {messages.report.editDetails}
                     </button>
                   </div>
                 </div>
@@ -492,7 +520,7 @@ export function AssessmentReportClient({
                       htmlFor="assessment-label-input"
                       className="block text-xs font-semibold text-[#0F172A]"
                     >
-                      Assessment Label
+                      {messages.report.assessmentLabel}
                     </label>
                     <input
                       id="assessment-label-input"
@@ -500,7 +528,7 @@ export function AssessmentReportClient({
                       maxLength={120}
                       value={labelDraft}
                       onChange={(e) => setLabelDraft(e.target.value)}
-                      placeholder="e.g., Baseline, Week 4 Check-in"
+                      placeholder={messages.report.labelPlaceholder}
                       className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#10B981] focus:outline-none focus:ring-2 focus:ring-[#10B981]/20"
                     />
                   </div>
@@ -509,7 +537,7 @@ export function AssessmentReportClient({
                       htmlFor="assessment-notes-input"
                       className="block text-xs font-semibold text-[#0F172A]"
                     >
-                      Notes
+                      {messages.report.notesLabel}
                     </label>
                     <textarea
                       id="assessment-notes-input"
@@ -517,7 +545,7 @@ export function AssessmentReportClient({
                       maxLength={2000}
                       value={notesDraft}
                       onChange={(e) => setNotesDraft(e.target.value)}
-                      placeholder="Optional context (footwear, lighting, training cycle...)"
+                      placeholder={messages.report.notesPlaceholder}
                       className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#10B981] focus:outline-none focus:ring-2 focus:ring-[#10B981]/20"
                     />
                   </div>
@@ -533,7 +561,7 @@ export function AssessmentReportClient({
                       disabled={savingMeta}
                       className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-slate-50"
                     >
-                      Cancel
+                      {messages.common.cancel}
                     </button>
                     <button
                       type="submit"
@@ -545,7 +573,7 @@ export function AssessmentReportClient({
                       ) : (
                         <Save className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      Save Details
+                      {messages.report.saveDetails}
                     </button>
                   </div>
                 </form>
@@ -559,9 +587,9 @@ export function AssessmentReportClient({
                 >
                   <div className="flex items-center gap-2 font-semibold text-amber-900">
                     <AlertTriangle className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                    <span>Measurement Advisories</span>
+                    <span>{messages.report.advisoriesTitle}</span>
                   </div>
-                  <ul className="space-y-1 pl-6 text-amber-900">
+                  <ul className="space-y-1 ps-6 text-amber-900">
                     {advisories.map((msg, idx) => (
                       <li key={idx} className="list-disc">
                         {msg}
@@ -587,7 +615,7 @@ export function AssessmentReportClient({
                   }`}
                 >
                   <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                  Edit Landmarks
+                  {messages.report.editLandmarks}
                 </button>
 
                 <Link
@@ -595,7 +623,7 @@ export function AssessmentReportClient({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC]"
                 >
                   <GitCompareArrows className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
-                  Compare
+                  {messages.common.compare}
                 </Link>
 
                 <button
@@ -609,7 +637,7 @@ export function AssessmentReportClient({
                   ) : (
                     <Download className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
                   )}
-                  {exportingPdf ? 'Exporting PDF...' : 'Export PDF'}
+                  {exportingPdf ? messages.common.exportingPdf : messages.common.exportPdf}
                 </button>
 
                 {!confirmingDelete ? (
@@ -622,18 +650,20 @@ export function AssessmentReportClient({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 transition-colors hover:bg-red-50"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    Delete
+                    {messages.common.delete}
                   </button>
                 ) : (
                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5">
-                    <span className="text-xs font-medium text-red-800">Delete permanently?</span>
+                    <span className="text-xs font-medium text-red-800">
+                      {messages.report.deletePermanently}
+                    </span>
                     <button
                       type="button"
                       onClick={handleDelete}
                       disabled={deleting}
                       className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
                     >
-                      {deleting ? 'Deleting...' : 'Confirm Delete'}
+                      {deleting ? messages.common.deleting : messages.report.confirmDelete}
                     </button>
                     <button
                       type="button"
@@ -641,7 +671,7 @@ export function AssessmentReportClient({
                       disabled={deleting}
                       className="rounded-md border border-red-200 bg-white px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
                     >
-                      Cancel
+                      {messages.common.cancel}
                     </button>
                   </div>
                 )}
@@ -656,8 +686,8 @@ export function AssessmentReportClient({
                     onChange={(e) => setShowEducationalCopy(e.target.checked)}
                     className="h-4 w-4 rounded border-slate-300 accent-[#10B981] focus:ring-2 focus:ring-[#10B981]"
                   />
-                  <span>Educational Notes</span>
-                  <span className="sr-only">Hide educational guidance</span>
+                  <span>{messages.report.educationalNotes}</span>
+                  <span className="sr-only">{messages.report.hideEducationalGuidanceSr}</span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                       showEducationalCopy
@@ -665,11 +695,11 @@ export function AssessmentReportClient({
                         : 'bg-slate-200/70 text-slate-600'
                     }`}
                   >
-                    {showEducationalCopy ? 'Shown' : 'Hidden'}
+                    {showEducationalCopy ? messages.report.shown : messages.report.hidden}
                   </span>
                 </label>
                 <span className="text-xs text-[#64748B]">
-                  Also applies to exported PDF reports
+                  {messages.report.appliesToPdf}
                 </span>
               </div>
 
@@ -705,7 +735,9 @@ export function AssessmentReportClient({
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={viewDto.photoUrl}
-                        alt={`${VIEW_DISPLAY_LABELS[vt]} standing posture photo`}
+                        alt={interpolate(messages.report.photoAlt, {
+                          view: getLocalizedViewLabel(vt, locale, 'display'),
+                        })}
                         width={viewDto.imageWidth}
                         height={viewDto.imageHeight}
                         className="h-full w-full object-cover"
@@ -713,11 +745,11 @@ export function AssessmentReportClient({
                     </div>
                     <figcaption className="flex items-center justify-between border-t border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs">
                       <span className="font-semibold text-[#0F172A]">
-                        {SHORT_VIEW_LABELS[vt]}
+                        {getLocalizedViewLabel(vt, locale, 'short')}
                       </span>
                       {adjustedCount > 0 ? (
                         <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
-                          {adjustedCount} edited
+                          {interpolate(messages.common.editedCount, { count: adjustedCount })}
                         </span>
                       ) : null}
                     </figcaption>
@@ -733,7 +765,7 @@ export function AssessmentReportClient({
       {isEditingLandmarks && liveAnalysis ? (
         <section
           data-testid="landmark-editor-drawer"
-          aria-label="Edit Landmarks"
+          aria-label={messages.report.landmarkDrawer.ariaLabel}
           className="overflow-hidden rounded-2xl border-2 border-[#10B981]/50 bg-white shadow-sm"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-emerald-50/50 px-5 py-4 sm:px-6">
@@ -741,17 +773,17 @@ export function AssessmentReportClient({
               <Edit3 className="h-4 w-4 text-emerald-700" aria-hidden="true" />
               <div>
                 <h2 className="text-base font-semibold text-[#0F172A]">
-                  Edit Anatomical Landmarks
+                  {messages.report.landmarkDrawer.title}
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Adjust joint dots to preview updated posture metrics immediately. Saving updates coordinates without re-uploading photos.
+                  {messages.report.landmarkDrawer.subtitle}
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={closeLandmarkEditor}
-              aria-label="Close landmark editor"
+              aria-label={messages.report.landmarkDrawer.closeAria}
               className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#64748B] hover:bg-slate-50 hover:text-[#0F172A]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -763,7 +795,7 @@ export function AssessmentReportClient({
             <div className="space-y-4 lg:col-span-7">
               <div
                 role="tablist"
-                aria-label="Assessment views"
+                aria-label={messages.report.landmarkDrawer.viewsTablistAria}
                 className="flex flex-wrap gap-2"
               >
                 {VIEW_TYPES.map((vt) => {
@@ -782,7 +814,7 @@ export function AssessmentReportClient({
                           : 'border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:bg-slate-100'
                       }`}
                     >
-                      <span>{SHORT_VIEW_LABELS[vt]}</span>
+                      <span>{getLocalizedViewLabel(vt, locale, 'short')}</span>
                       {ovCount > 0 ? (
                         <span
                           className={`rounded-full px-1.5 py-0.5 text-[10px] ${
@@ -817,41 +849,52 @@ export function AssessmentReportClient({
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-                    Live Recalculation Preview
+                    {messages.report.landmarkDrawer.livePreviewTitle}
                   </span>
                   <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                    Instant
+                    {messages.report.landmarkDrawer.instantBadge}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
-                    <p className="text-[11px] font-medium text-[#64748B]">Preview Score</p>
+                    <p className="text-[11px] font-medium text-[#64748B]">
+                      {messages.report.landmarkDrawer.previewScore}
+                    </p>
                     <p
                       data-testid="live-preview-score"
+                      dir="ltr"
                       className="mt-1 text-2xl font-bold"
                       style={{ color: SCORE_BAND_COLOR[getScoreBand(liveAnalysis.score)] }}
                     >
                       {liveAnalysis.score.toFixed(1)}%
                     </p>
                     <p className="mt-0.5 text-[11px] text-[#64748B]">
-                      Saved: {assessment.overallScore.toFixed(1)}%
+                      {interpolate(messages.report.landmarkDrawer.savedScore, {
+                        score: assessment.overallScore.toFixed(1),
+                      })}
                     </p>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
-                    <p className="text-[11px] font-medium text-[#64748B]">Deviations</p>
+                    <p className="text-[11px] font-medium text-[#64748B]">
+                      {messages.report.landmarkDrawer.deviationsLabel}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-[#0F172A]">
                       {liveAnalysis.deviationsCount}
                     </p>
                     <p className="mt-0.5 text-[11px] text-[#64748B]">
-                      Saved: {assessment.deviationsCount}
+                      {interpolate(messages.report.landmarkDrawer.savedCount, {
+                        count: assessment.deviationsCount,
+                      })}
                     </p>
                   </div>
                 </div>
 
                 <div className="space-y-2">
                   <h3 className="text-xs font-semibold text-[#0F172A]">
-                    Checks on {VIEW_DISPLAY_LABELS[activeEditView]}
+                    {interpolate(messages.report.landmarkDrawer.checksOnView, {
+                      view: getLocalizedViewLabel(activeEditView, locale, 'display'),
+                    })}
                   </h3>
                   <div className="space-y-1.5">
                     {liveActiveViewDeviations.map((dev) => (
@@ -859,11 +902,15 @@ export function AssessmentReportClient({
                         key={dev.id}
                         className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
                       >
-                        <span className="font-medium text-[#0F172A]">{dev.title}</span>
+                        <span className="font-medium text-[#0F172A]">
+                          {getLocalizedDeviationTitle(dev.id, dev.direction, locale)}
+                        </span>
                         <span
-                          className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${SEVERITY_BADGE_CLASSES[dev.severity]}`}
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${SEVERITY_BADGE_CLASSES[dev.severity]}`}
                         >
-                          {SEVERITY_LABELS[dev.severity]} · {formatSignedDeg(dev.metricDeg)}
+                          <span>{getLocalizedSeverityLabel(dev.severity, locale)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span dir="ltr">{formatSignedDeg(dev.metricDeg)}</span>
                         </span>
                       </div>
                     ))}
@@ -890,7 +937,7 @@ export function AssessmentReportClient({
                     ) : (
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    Reset View
+                    {messages.report.landmarkDrawer.resetView}
                   </button>
 
                   <div className="flex items-center gap-2">
@@ -900,7 +947,7 @@ export function AssessmentReportClient({
                       disabled={savingLandmarks || resettingView}
                       className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#475569] hover:bg-slate-50"
                     >
-                      Cancel
+                      {messages.common.cancel}
                     </button>
                     <button
                       type="button"
@@ -913,7 +960,9 @@ export function AssessmentReportClient({
                       ) : (
                         <Save className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      {savingLandmarks ? 'Saving...' : 'Save Changes'}
+                      {savingLandmarks
+                        ? messages.common.saving
+                        : messages.report.landmarkDrawer.saveChanges}
                     </button>
                   </div>
                 </div>
@@ -926,15 +975,17 @@ export function AssessmentReportClient({
       {/* Numbered 1..N Horizontal TOC Pill Bar */}
       {detectedDeviations.length > 0 ? (
         <nav
-          aria-label="Detected deviations contents"
+          aria-label={messages.report.toc.ariaLabel}
           data-testid="deviations-toc"
           className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-              Detected Deviations ({detectedDeviations.length})
+              {interpolate(messages.report.toc.title, {
+                count: detectedDeviations.length,
+              })}
             </h2>
-            <span className="text-xs text-[#64748B]">Jump to section</span>
+            <span className="text-xs text-[#64748B]">{messages.report.toc.jumpToSection}</span>
           </div>
           <ol className="flex flex-wrap gap-2">
             {detectedDeviations.map((dev, idx) => {
@@ -948,8 +999,8 @@ export function AssessmentReportClient({
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0F172A] text-[11px] font-semibold text-white">
                       {displayIndex}
                     </span>
-                    <span>{dev.title}</span>
-                    <span className="font-mono text-[11px] text-[#64748B]">
+                    <span>{getLocalizedDeviationTitle(dev.id, dev.direction, locale)}</span>
+                    <span dir="ltr" className="font-mono text-[11px] text-[#64748B]">
                       {formatSignedDeg(dev.metricDeg)}
                     </span>
                   </a>
@@ -962,9 +1013,9 @@ export function AssessmentReportClient({
         <section className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 text-emerald-900">
           <CheckCircle2 className="h-6 w-6 shrink-0 text-[#16A34A]" aria-hidden="true" />
           <div>
-            <h2 className="text-base font-semibold">No significant deviations detected</h2>
+            <h2 className="text-base font-semibold">{messages.report.noDeviations.title}</h2>
             <p className="text-sm text-emerald-800">
-              All 10 standing posture checks measured within normal alignment ranges.
+              {messages.report.noDeviations.body}
             </p>
           </div>
         </section>
@@ -972,7 +1023,7 @@ export function AssessmentReportClient({
 
       {/* Detected Deviation Cards (1..N) */}
       {detectedDeviations.length > 0 ? (
-        <section aria-label="Postural deviation details" className="space-y-6">
+        <section aria-label={messages.report.deviationsSectionAria} className="space-y-6">
           {detectedDeviations.map((dev, idx) => (
             <DeviationCard
               key={dev.id}
@@ -992,18 +1043,23 @@ export function AssessmentReportClient({
             type="button"
             aria-expanded={normalAccordionOpen}
             onClick={() => setNormalAccordionOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-[#F8FAFC] sm:px-6"
+            className="flex w-full items-center justify-between gap-3 px-5 py-4 text-start transition-colors hover:bg-[#F8FAFC] sm:px-6"
           >
             <div className="flex items-center gap-2.5">
               <CheckCircle2 className="h-5 w-5 text-[#16A34A]" aria-hidden="true" />
               <span className="text-sm font-semibold text-[#0F172A]">
-                Within normal range ({normalDeviations.length})
+                {interpolate(messages.report.withinNormalRange, {
+                  count: normalDeviations.length,
+                })}
               </span>
             </div>
             {normalAccordionOpen ? (
               <ChevronDown className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
             ) : (
-              <ChevronRight className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
+              <ChevronRight
+                className={`h-4 w-4 text-[#64748B] ${dir === 'rtl' ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
             )}
           </button>
 
@@ -1020,18 +1076,27 @@ export function AssessmentReportClient({
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-[#0F172A]">
-                        {dev.title}
+                        {getLocalizedDeviationTitle(dev.id, dev.direction, locale)}
                       </span>
                       <span className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] text-[#64748B]">
-                        {VIEW_DISPLAY_LABELS[dev.primaryView]}
+                        {getLocalizedViewLabel(dev.primaryView, locale, 'display')}
                       </span>
                     </div>
-                    <p className="text-xs text-[#64748B]">{dev.findingText}</p>
+                    <p className="text-xs text-[#64748B]">
+                      {getLocalizedFindingText(
+                        dev.id,
+                        dev.direction,
+                        locale,
+                        dev.findingText,
+                      )}
+                    </p>
                   </div>
                   <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                    <span>Normal</span>
+                    <span>{getLocalizedSeverityLabel('normal', locale)}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono">{formatSignedDeg(dev.metricDeg)}</span>
+                    <span dir="ltr" className="font-mono">
+                      {formatSignedDeg(dev.metricDeg)}
+                    </span>
                   </span>
                 </div>
               ))}
@@ -1042,7 +1107,7 @@ export function AssessmentReportClient({
 
       {/* Verbatim Non-Diagnostic Disclaimer Footer */}
       <footer className="rounded-2xl border border-[#E2E8F0] bg-white px-5 py-4 text-center text-xs text-[#64748B]">
-        <p>{NON_DIAGNOSTIC_DISCLAIMER}</p>
+        <p>{messages.posture.disclaimer}</p>
       </footer>
     </main>
   );

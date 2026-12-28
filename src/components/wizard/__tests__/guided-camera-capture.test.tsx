@@ -11,6 +11,8 @@ vi.mock('../../../lib/cv/pose-detector', () => ({
   detectPoseOnCanvas: (...args: unknown[]) => detectPoseOnCanvasMock(...args),
 }));
 
+import { I18nProvider } from '../../i18n/I18nProvider';
+import { he } from '../../../lib/i18n/he';
 import {
   GuidedCameraCapture,
   GUIDED_CAPTURE_SEQUENCE,
@@ -243,5 +245,105 @@ describe('GuidedCameraCapture (Postureletics-style automatic phone scanner)', ()
 
     fireEvent.click(screen.getByRole('button', { name: /switch to photo upload/i }));
     expect(onSwitchToUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders Hebrew UI, keeps video/SVG overlay dir="ltr", and speaks with speechLang he-IL', async () => {
+    detectPoseOnCanvasMock.mockResolvedValue({
+      poseCount: 0,
+      landmarks: [],
+      worldLandmarks: [],
+      delegateUsed: 'GPU',
+      modelVariantUsed: 'heavy',
+    });
+
+    const spokenUtterances: Array<{ text: string; lang: string; rate: number }> = [];
+    const speakMock = vi.fn((u: { text: string; lang: string; rate: number }) => {
+      spokenUtterances.push({ text: u.text, lang: u.lang, rate: u.rate });
+    });
+    const cancelMock = vi.fn();
+
+    class MockSpeechSynthesisUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    const originalSpeechSynthesis = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+    const originalUtterance = Object.getOwnPropertyDescriptor(window, 'SpeechSynthesisUtterance');
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: { speak: speakMock, cancel: cancelMock },
+    });
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: MockSpeechSynthesisUtterance,
+    });
+
+    try {
+      render(
+        <I18nProvider initialLocale="he">
+          <GuidedCameraCapture
+            defaultScanMode="smart"
+            smartHoldSeconds={2}
+            transitionMs={1000}
+            pollIntervalMs={200}
+            onCaptureView={vi.fn()}
+            onSequenceComplete={vi.fn()}
+            onSwitchToUpload={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+
+      // Hebrew setup card UI
+      expect(screen.getByRole('heading', { name: he.camera.setup.title })).toBeInTheDocument();
+      expect(screen.getByText(`1. ${he.camera.poses.front.shortLabel}`)).toBeInTheDocument();
+
+      // Open full-screen scanner
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: he.camera.setup.startScan }));
+      });
+
+      const dialog = screen.getByRole('dialog', { name: he.camera.controls.viewportAria });
+      expect(dialog).toBeInTheDocument();
+      expect(screen.getByText(he.camera.phoneLevel.noSensor)).toBeInTheDocument();
+
+      // Video and SVG overlay wrapper keep explicit dir="ltr"
+      const videoEl = dialog.querySelector('video');
+      expect(videoEl).not.toBeNull();
+      expect(videoEl).toHaveAttribute('dir', 'ltr');
+      expect(videoEl?.parentElement).toHaveAttribute('dir', 'ltr');
+
+      // Start scanning -> triggers Hebrew spoken cue with lang === 'he-IL'
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: he.camera.controls.readyStartButton }));
+      });
+
+      expect(speakMock).toHaveBeenCalled();
+      expect(spokenUtterances.length).toBeGreaterThan(0);
+      expect(spokenUtterances[0].lang).toBe('he-IL');
+      expect(spokenUtterances[0].text).toContain(he.camera.poses.front.spokenPrompt);
+
+      // Live coaching headline renders in Hebrew when nobody is in frame
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+      expect(screen.getByTestId('live-coaching-headline')).toHaveTextContent(
+        he.camera.liveCoaching.no_person.headline,
+      );
+    } finally {
+      if (originalSpeechSynthesis) {
+        Object.defineProperty(window, 'speechSynthesis', originalSpeechSynthesis);
+      } else {
+        delete (window as unknown as { speechSynthesis?: unknown }).speechSynthesis;
+      }
+      if (originalUtterance) {
+        Object.defineProperty(window, 'SpeechSynthesisUtterance', originalUtterance);
+      } else {
+        delete (window as unknown as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
+      }
+    }
   });
 });

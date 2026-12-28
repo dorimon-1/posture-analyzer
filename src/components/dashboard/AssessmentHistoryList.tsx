@@ -21,7 +21,13 @@ import type {
   AssessmentSummary,
   TrendPoint,
 } from '@/lib/api/assessment-schemas';
+import {
+  formatLocalizedDate,
+  getLocalizedScoreBandLabel,
+  interpolate,
+} from '@/lib/i18n/locales';
 import { getScoreBand } from '@/lib/posture/thresholds';
+import { useI18n } from '@/components/i18n/I18nProvider';
 
 export interface AssessmentHistoryListProps {
   initialItems: AssessmentSummary[];
@@ -47,17 +53,6 @@ const SCORE_DOT_STYLES = {
   red: 'bg-[#EF4444]',
 } as const;
 
-function formatDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
-}
-
 function getTimestamp(iso: string): number {
   const t = new Date(iso).getTime();
   return Number.isFinite(t) ? t : 0;
@@ -75,11 +70,13 @@ async function fetchAndExportPdf(assessmentId: string): Promise<void> {
 
 export function ExportPdfButton({
   assessmentId,
-  label = 'Export PDF',
+  label,
   className,
 }: ExportPdfButtonProps) {
+  const { messages } = useI18n();
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const buttonLabel = label ?? messages.common.exportPdf;
 
   async function handleClick() {
     if (exporting) return;
@@ -88,7 +85,9 @@ export function ExportPdfButton({
     try {
       await fetchAndExportPdf(assessmentId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to export PDF.');
+      setError(
+        err instanceof Error ? err.message : messages.dashboard.history.exportPdfButtonFailed,
+      );
     } finally {
       setExporting(false);
     }
@@ -110,7 +109,7 @@ export function ExportPdfButton({
         ) : (
           <Download className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
         )}
-        {exporting ? 'Exporting...' : label}
+        {exporting ? messages.common.exporting : buttonLabel}
       </button>
       {error ? (
         <span role="alert" className="mt-1 text-xs text-red-600">
@@ -127,6 +126,7 @@ export function AssessmentHistoryList({
   latestTrend,
 }: AssessmentHistoryListProps) {
   const router = useRouter();
+  const { locale, messages } = useI18n();
   const [items, setItems] = useState<AssessmentSummary[]>(initialItems);
   const [totalCount, setTotalCount] = useState<number>(initialTotal ?? initialItems.length);
   const [query, setQuery] = useState('');
@@ -218,7 +218,7 @@ export function AssessmentHistoryList({
       await fetchAndExportPdf(id);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to export PDF report. Please try again.',
+        err instanceof Error ? err.message : messages.dashboard.history.exportFailed,
       );
     } finally {
       setExportingById((prev) => ({ ...prev, [id]: false }));
@@ -243,7 +243,7 @@ export function AssessmentHistoryList({
       router.refresh();
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to delete assessment. Please try again.',
+        err instanceof Error ? err.message : messages.dashboard.history.deleteFailed,
       );
     } finally {
       setDeletingId(null);
@@ -252,7 +252,7 @@ export function AssessmentHistoryList({
 
   return (
     <section
-      aria-label="Assessment history"
+      aria-label={messages.dashboard.history.sectionAria}
       className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] shadow-xs"
     >
       {/* Header & Controls */}
@@ -261,15 +261,13 @@ export function AssessmentHistoryList({
           <div>
             <div className="flex items-center gap-2.5">
               <h2 className="text-lg font-semibold tracking-tight text-[#0F172A]">
-                Assessment History
+                {messages.dashboard.history.title}
               </h2>
               <span className="inline-flex items-center rounded-full bg-[#F8FAFC] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#64748B] ring-1 ring-inset ring-[#E2E8F0]">
                 {totalCount}
               </span>
             </div>
-            <p className="mt-0.5 text-xs text-[#64748B]">
-              Review past 4-view posture scans, export full PDF reports, or select any two to compare.
-            </p>
+            <p className="mt-0.5 text-xs text-[#64748B]">{messages.dashboard.history.subtitle}</p>
           </div>
 
           {items.length > 0 ? (
@@ -277,7 +275,7 @@ export function AssessmentHistoryList({
               {/* Search Input */}
               <div className="relative min-w-[220px] flex-1 sm:flex-initial">
                 <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+                  className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
                   aria-hidden="true"
                 />
                 <input
@@ -285,16 +283,16 @@ export function AssessmentHistoryList({
                   name="q"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search label or notes..."
-                  aria-label="Search assessments"
-                  className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-2 pl-9 pr-8 text-sm text-[#0F172A] placeholder:text-[#64748B] transition-colors focus:border-[#10B981] focus:bg-[#FFFFFF] focus:outline-none focus:ring-2 focus:ring-[#10B981]/20"
+                  placeholder={messages.dashboard.history.searchPlaceholder}
+                  aria-label={messages.dashboard.history.searchAria}
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-2 ps-9 pe-8 text-sm text-[#0F172A] placeholder:text-[#64748B] transition-colors focus:border-[#10B981] focus:bg-[#FFFFFF] focus:outline-none focus:ring-2 focus:ring-[#10B981]/20"
                 />
                 {query ? (
                   <button
                     type="button"
                     onClick={() => setQuery('')}
-                    aria-label="Clear search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#64748B] hover:text-[#0F172A]"
+                    aria-label={messages.dashboard.history.clearSearch}
+                    className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#64748B] hover:text-[#0F172A]"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -304,19 +302,19 @@ export function AssessmentHistoryList({
               {/* Sort Dropdown */}
               <div className="relative flex items-center">
                 <ArrowUpDown
-                  className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#64748B]"
+                  className="pointer-events-none absolute start-3 h-3.5 w-3.5 text-[#64748B]"
                   aria-hidden="true"
                 />
                 <select
-                  aria-label="Sort assessments"
+                  aria-label={messages.dashboard.history.sortAria}
                   value={sort}
                   onChange={(e) => setSort(e.target.value as AssessmentSort)}
-                  className="appearance-none rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] py-2 pl-8 pr-8 text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] focus:border-[#10B981] focus:outline-none focus:ring-2 focus:ring-[#10B981]/20"
+                  className="appearance-none rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] py-2 ps-8 pe-8 text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] focus:border-[#10B981] focus:outline-none focus:ring-2 focus:ring-[#10B981]/20"
                 >
-                  <option value="date_desc">Newest first</option>
-                  <option value="date_asc">Oldest first</option>
-                  <option value="score_desc">Highest score</option>
-                  <option value="score_asc">Lowest score</option>
+                  <option value="date_desc">{messages.dashboard.history.sortNewest}</option>
+                  <option value="date_asc">{messages.dashboard.history.sortOldest}</option>
+                  <option value="score_desc">{messages.dashboard.history.sortHighest}</option>
+                  <option value="score_asc">{messages.dashboard.history.sortLowest}</option>
                 </select>
               </div>
 
@@ -328,12 +326,12 @@ export function AssessmentHistoryList({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#10B981] px-3.5 py-2 text-sm font-semibold text-[#FFFFFF] shadow-xs transition-colors hover:bg-emerald-600"
                   >
                     <GitCompareArrows className="h-4 w-4" aria-hidden="true" />
-                    Compare selected (2)
+                    {messages.dashboard.history.compareSelected}
                   </Link>
                   <button
                     type="button"
                     onClick={() => setSelectedIds([])}
-                    aria-label="Clear compare selection"
+                    aria-label={messages.dashboard.history.clearCompareSelection}
                     className="rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-2 text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
@@ -343,8 +341,8 @@ export function AssessmentHistoryList({
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-medium text-[#64748B]">
                   <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
                   {selectedIds.length === 1
-                    ? 'Select 1 more to compare'
-                    : 'Select 2 to compare'}
+                    ? messages.dashboard.history.selectOneMore
+                    : messages.dashboard.history.selectTwoToCompare}
                 </span>
               )}
             </div>
@@ -363,7 +361,7 @@ export function AssessmentHistoryList({
             <button
               type="button"
               onClick={() => setErrorMessage(null)}
-              aria-label="Dismiss error"
+              aria-label={messages.common.dismissError}
               className="rounded p-1 text-red-600 hover:bg-red-100"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -379,34 +377,31 @@ export function AssessmentHistoryList({
             <Camera className="h-6 w-6 text-[#10B981]" aria-hidden="true" />
           </div>
           <h3 className="mt-4 text-base font-semibold text-[#0F172A]">
-            No posture assessments yet
+            {messages.dashboard.history.emptyTitle}
           </h3>
           <p className="mt-1.5 max-w-md text-sm text-[#64748B]">
-            Upload 4 standing photos (front, left side, right side, and back) to generate your
-            private biomechanical posture report and start tracking improvements over time.
+            {messages.dashboard.history.emptyBody}
           </p>
           <Link
             href="/assessments/new"
             className="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2.5 text-sm font-semibold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800"
           >
-            + New Assessment
+            {messages.common.newAssessmentPlus}
           </Link>
         </div>
       ) : filteredAndSorted.length === 0 ? (
         /* Empty Search State */
         <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
           <p className="text-sm font-semibold text-[#0F172A]">
-            No assessments match &ldquo;{query.trim()}&rdquo;
+            {interpolate(messages.dashboard.history.noMatchesTitle, { query: query.trim() })}
           </p>
-          <p className="mt-1 text-xs text-[#64748B]">
-            Try searching a different label keyword or clear your search filter.
-          </p>
+          <p className="mt-1 text-xs text-[#64748B]">{messages.dashboard.history.noMatchesBody}</p>
           <button
             type="button"
             onClick={() => setQuery('')}
             className="mt-4 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
           >
-            Clear search
+            {messages.dashboard.history.clearSearch}
           </button>
         </div>
       ) : (
@@ -414,7 +409,8 @@ export function AssessmentHistoryList({
         <ul className="divide-y divide-[#E2E8F0]">
           {filteredAndSorted.map((item) => {
             const band = getScoreBand(item.overallScore);
-            const displayLabel = item.label?.trim() || 'Untitled Assessment';
+            const bandLabel = getLocalizedScoreBandLabel(band, locale);
+            const displayLabel = item.label?.trim() || messages.common.untitledAssessment;
             const isSelected = selectedIds.includes(item.id);
             const selectionDisabled = !isSelected && selectedIds.length >= 2;
             const isExporting = Boolean(exportingById[item.id]);
@@ -436,11 +432,13 @@ export function AssessmentHistoryList({
                     checked={isSelected}
                     disabled={selectionDisabled}
                     onChange={() => toggleSelection(item.id)}
-                    aria-label={`Select ${displayLabel} for comparison`}
+                    aria-label={interpolate(messages.dashboard.history.selectForComparisonAria, {
+                      label: displayLabel,
+                    })}
                     title={
                       selectionDisabled
-                        ? 'Select up to 2 assessments to compare'
-                        : 'Select for comparison'
+                        ? messages.dashboard.history.selectMaxTooltip
+                        : messages.dashboard.history.selectTooltip
                     }
                     className="h-4 w-4 shrink-0 cursor-pointer rounded border-[#CBD5E1] text-[#10B981] focus:ring-[#10B981] disabled:cursor-not-allowed disabled:opacity-40"
                   />
@@ -451,7 +449,9 @@ export function AssessmentHistoryList({
                   >
                     <img
                       src={item.frontThumbnailUrl}
-                      alt={`Front view thumbnail for ${displayLabel}`}
+                      alt={interpolate(messages.dashboard.history.thumbnailAlt, {
+                        label: displayLabel,
+                      })}
                       loading="lazy"
                       className="h-14 w-11 object-cover object-top"
                     />
@@ -465,7 +465,9 @@ export function AssessmentHistoryList({
                       >
                         {displayLabel}
                       </Link>
-                      <span className="text-xs text-[#64748B]">{formatDate(item.takenAt)}</span>
+                      <span className="text-xs text-[#64748B]">
+                        {formatLocalizedDate(item.takenAt, locale)}
+                      </span>
                     </div>
 
                     {item.notes ? (
@@ -474,6 +476,8 @@ export function AssessmentHistoryList({
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       <span
+                        title={bandLabel}
+                        dir="ltr"
                         className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ring-1 ring-inset ${SCORE_PILL_STYLES[band]}`}
                       >
                         <span
@@ -484,7 +488,9 @@ export function AssessmentHistoryList({
                       </span>
                       <span className="inline-flex items-center rounded-full bg-[#F8FAFC] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[#475569] ring-1 ring-inset ring-[#E2E8F0]">
                         {item.deviationsCount}{' '}
-                        {item.deviationsCount === 1 ? 'deviation' : 'deviations'}
+                        {item.deviationsCount === 1
+                          ? messages.common.deviationSingular
+                          : messages.common.deviationPlural}
                       </span>
                     </div>
                   </div>
@@ -494,7 +500,9 @@ export function AssessmentHistoryList({
                 <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                   {isConfirmingDelete ? (
                     <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5">
-                      <span className="text-xs font-medium text-red-800">Delete scan?</span>
+                      <span className="text-xs font-medium text-red-800">
+                        {messages.dashboard.history.deleteScanPrompt}
+                      </span>
                       <button
                         type="button"
                         disabled={isDeleting}
@@ -504,7 +512,7 @@ export function AssessmentHistoryList({
                         {isDeleting ? (
                           <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                         ) : null}
-                        {isDeleting ? 'Deleting...' : 'Confirm'}
+                        {isDeleting ? messages.common.deleting : messages.common.confirm}
                       </button>
                       <button
                         type="button"
@@ -512,7 +520,7 @@ export function AssessmentHistoryList({
                         onClick={() => setConfirmDeleteId(null)}
                         className="rounded-md border border-red-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
-                        Cancel
+                        {messages.common.cancel}
                       </button>
                     </div>
                   ) : (
@@ -522,7 +530,7 @@ export function AssessmentHistoryList({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC]"
                       >
                         <Eye className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
-                        View
+                        {messages.common.view}
                       </Link>
 
                       <Link
@@ -533,7 +541,7 @@ export function AssessmentHistoryList({
                           className="h-3.5 w-3.5 text-[#64748B]"
                           aria-hidden="true"
                         />
-                        Compare
+                        {messages.common.compare}
                       </Link>
 
                       <button
@@ -550,17 +558,19 @@ export function AssessmentHistoryList({
                         ) : (
                           <Download className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
                         )}
-                        {isExporting ? 'Exporting...' : 'PDF'}
+                        {isExporting ? messages.common.exporting : messages.common.pdf}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(item.id)}
-                        aria-label={`Delete ${displayLabel}`}
+                        aria-label={interpolate(messages.dashboard.history.deleteAria, {
+                          label: displayLabel,
+                        })}
                         className="inline-flex items-center gap-1 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-medium text-[#64748B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Delete
+                        {messages.common.delete}
                       </button>
                     </>
                   )}

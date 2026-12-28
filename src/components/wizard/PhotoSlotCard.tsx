@@ -12,6 +12,8 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nProvider';
+import { getLocalizedViewLabel, interpolate } from '../../lib/i18n/locales';
 import type {
   BlurBox,
   LandmarkIndex,
@@ -67,11 +69,14 @@ export interface PhotoSlotCardProps {
 }
 
 function StatusPill({ slot }: { slot: PhotoSlotState }) {
+  const { messages } = useI18n();
+  const t = messages.wizard.slot;
+
   if (slot.status === 'detecting') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 ring-1 ring-inset ring-slate-200">
         <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-        Detecting...
+        {t.detecting}
       </span>
     );
   }
@@ -80,17 +85,21 @@ function StatusPill({ slot }: { slot: PhotoSlotState }) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-200">
         <AlertCircle className="h-3 w-3" aria-hidden="true" />
-        Needs attention
+        {t.needsAttention}
       </span>
     );
   }
 
   if (slot.validation?.valid && slot.validation.warnings.length > 0) {
+    const count = slot.validation.warnings.length;
+    const noteText =
+      count === 1
+        ? interpolate(t.validWithNote, { count })
+        : interpolate(t.validWithNotes, { count });
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
         <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-        Valid · {slot.validation.warnings.length} note
-        {slot.validation.warnings.length === 1 ? '' : 's'}
+        {noteText}
       </span>
     );
   }
@@ -99,14 +108,14 @@ function StatusPill({ slot }: { slot: PhotoSlotState }) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
         <CheckCircle2 className="h-3 w-3 text-[#10B981]" aria-hidden="true" />
-        Valid
+        {t.valid}
       </span>
     );
   }
 
   return (
     <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-[#64748B]">
-      Awaiting photo
+      {t.awaitingPhoto}
     </span>
   );
 }
@@ -119,13 +128,17 @@ export function PhotoSlotCard({
   onSwapWith,
   onClear,
 }: PhotoSlotCardProps) {
+  const { locale, dir, messages } = useI18n();
+  const t = messages.wizard.slot;
+
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
-  const viewLabel = VIEW_LABELS[slot.view];
+  const viewLabel = getLocalizedViewLabel(slot.view, locale);
   const hasPhoto = slot.file !== null || slot.previewUrl !== null;
   const suggestedSwap = slot.validation?.suggestedSwapView ?? null;
+  const suggestedSwapLabel = suggestedSwap ? getLocalizedViewLabel(suggestedSwap, locale) : '';
   const isBlocked = slot.status === 'error' || (slot.validation !== null && !slot.validation.valid);
   const isValid = slot.validation?.valid === true;
 
@@ -163,7 +176,7 @@ export function PhotoSlotCard({
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-[#0F172A]">{viewLabel}</h3>
-          <p className="text-[11px] text-[#64748B]">{VIEW_HINTS[slot.view]}</p>
+          <p className="text-[11px] text-[#64748B]">{t.viewHints[slot.view]}</p>
         </div>
         <StatusPill slot={slot} />
       </div>
@@ -174,13 +187,14 @@ export function PhotoSlotCard({
         id={inputId}
         type="file"
         accept="image/*"
-        aria-label={`${viewLabel} photo`}
+        aria-label={interpolate(t.photoAria, { view: viewLabel })}
         onChange={handleInputChange}
         className="sr-only"
       />
 
-      {/* Preview / Dropzone */}
+      {/* Preview / Dropzone — explicitly dir="ltr" so face-blur box percentages match raw image coordinates in RTL mode */}
       <div
+        dir="ltr"
         onDragOver={(e) => {
           e.preventDefault();
           setIsDragOver(true);
@@ -195,7 +209,7 @@ export function PhotoSlotCard({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={slot.previewUrl}
-              alt={`${viewLabel} posture preview`}
+              alt={interpolate(t.previewAlt, { view: viewLabel })}
               className="h-full w-full object-contain"
             />
 
@@ -203,7 +217,7 @@ export function PhotoSlotCard({
             {faceBlurApplied && slot.faceBlurBox ? (
               <div
                 data-testid={`face-blur-preview-${slot.view}`}
-                aria-label={`${viewLabel} face blur preview`}
+                aria-label={interpolate(t.faceBlurPreviewAria, { view: viewLabel })}
                 style={{
                   left: `${slot.faceBlurBox.x * 100}%`,
                   top: `${slot.faceBlurBox.y * 100}%`,
@@ -217,21 +231,25 @@ export function PhotoSlotCard({
             ) : null}
 
             {/* Top-left metadata pill */}
-            <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap items-center gap-1">
+            <div
+              dir={dir}
+              className="pointer-events-none absolute left-2 top-2 flex flex-wrap items-center gap-1"
+            >
               {slot.flippedHorizontal ? (
                 <span className="rounded-md bg-slate-900/80 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                  Mirrored
+                  {t.mirroredBadge}
                 </span>
               ) : null}
               {faceBlurApplied && slot.faceBlurBox ? (
                 <span className="rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                  Face blurred
+                  {t.faceBlurredBadge}
                 </span>
               ) : null}
             </div>
           </>
         ) : (
           <label
+            dir={dir}
             htmlFor={inputId}
             className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-2 px-4 text-center transition-colors hover:bg-slate-100/70"
           >
@@ -239,16 +257,19 @@ export function PhotoSlotCard({
               <Upload className="h-4 w-4 text-[#10B981]" aria-hidden="true" />
             </span>
             <span className="text-xs font-semibold text-[#0F172A]">
-              Upload {viewLabel} photo
+              {interpolate(t.uploadViewPhoto, { view: viewLabel })}
             </span>
-            <span className="text-[11px] text-[#64748B]">Drag & drop or click to choose</span>
+            <span className="text-[11px] text-[#64748B]">{t.dragDropHint}</span>
           </label>
         )}
 
         {slot.status === 'detecting' ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/80 backdrop-blur-xs">
+          <div
+            dir={dir}
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/80 backdrop-blur-xs"
+          >
             <Loader2 className="h-6 w-6 animate-spin text-[#0F172A]" aria-hidden="true" />
-            <span className="text-xs font-medium text-[#0F172A]">Detecting pose landmarks...</span>
+            <span className="text-xs font-medium text-[#0F172A]">{t.detectingOverlay}</span>
           </div>
         ) : null}
       </div>
@@ -268,7 +289,7 @@ export function PhotoSlotCard({
             }
           >
             <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Mirror Flip
+            {t.mirrorFlip}
           </button>
 
           {hasPhoto ? (
@@ -278,7 +299,7 @@ export function PhotoSlotCard({
               onClick={() => inputRef.current?.click()}
               className="inline-flex items-center rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1.5 text-[11px] font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:opacity-40"
             >
-              Replace
+              {t.replace}
             </button>
           ) : null}
         </div>
@@ -288,11 +309,11 @@ export function PhotoSlotCard({
             type="button"
             disabled={slot.status === 'detecting'}
             onClick={() => onClear(slot.view)}
-            aria-label={`Remove ${viewLabel} photo`}
+            aria-label={interpolate(t.removeAria, { view: viewLabel })}
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium text-[#64748B] transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Remove
+            {t.remove}
           </button>
         ) : null}
       </div>
@@ -301,7 +322,7 @@ export function PhotoSlotCard({
       {suggestedSwap ? (
         <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-2.5">
           <p className="text-[11px] font-medium text-amber-900">
-            Looks like a {VIEW_LABELS[suggestedSwap]} photo.
+            {interpolate(t.looksLikeView, { view: suggestedSwapLabel })}
           </p>
           <button
             type="button"
@@ -309,7 +330,7 @@ export function PhotoSlotCard({
             className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-slate-800"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-            Swap with {VIEW_LABELS[suggestedSwap]}
+            {interpolate(t.swapWithView, { view: suggestedSwapLabel })}
           </button>
         </div>
       ) : null}
@@ -327,7 +348,7 @@ export function PhotoSlotCard({
       {/* Blocking Validation Errors */}
       {slot.validation && slot.validation.blockingErrors.length > 0 ? (
         <ul
-          aria-label={`${viewLabel} blocking issues`}
+          aria-label={interpolate(t.blockingIssuesAria, { view: viewLabel })}
           className="mt-3 space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/70 p-2.5 text-[11px] text-rose-800"
         >
           {slot.validation.blockingErrors.map((err) => (
@@ -342,7 +363,7 @@ export function PhotoSlotCard({
       {/* Soft Warnings */}
       {slot.validation && slot.validation.warnings.length > 0 ? (
         <ul
-          aria-label={`${viewLabel} warnings`}
+          aria-label={interpolate(t.warningsAria, { view: viewLabel })}
           className="mt-2.5 space-y-1 rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 text-[11px] text-amber-900"
         >
           {slot.validation.warnings.map((warn) => (

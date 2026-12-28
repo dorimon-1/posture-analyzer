@@ -349,4 +349,45 @@ describe('LandmarkEditor', () => {
       expect(JSON.stringify(right)).not.toContain('NaN');
     }
   });
+
+  it('enforces dir="ltr" on photo/editor stages and renders Hebrew labels under I18nProvider(he)', async () => {
+    const { I18nProvider } = await import('../../i18n/I18nProvider');
+    const auto = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 1 }));
+
+    const { container, getAllByRole, getByRole, getByText } = render(
+      <I18nProvider initialLocale="he">
+        <div>
+          <IdealPostureSvg deviationId="forward_head" primaryView="left_side" />
+          <LandmarkEditor
+            view="front"
+            src="/front-he.jpg"
+            imageWidth={900}
+            imageHeight={1200}
+            autoLandmarks={auto}
+            manualOverrides={{}}
+            onChange={vi.fn()}
+            onResetView={vi.fn()}
+          />
+        </div>
+      </I18nProvider>,
+    );
+
+    // IdealPostureSvg renders Hebrew aria-label
+    const idealSvg = container.querySelector('svg[role="img"]');
+    expect(idealSvg?.getAttribute('aria-label')).toContain('יישור אידיאלי');
+    expect(idealSvg?.getAttribute('aria-label')).toContain('ראש קדמי');
+
+    // LandmarkEditor stage & nested AnnotatedPhoto explicitly enforce dir="ltr"
+    const stage = container.querySelector('[data-testid="landmark-editor-stage"]');
+    expect(stage?.getAttribute('dir')).toBe('ltr');
+    const annotatedContainer = stage?.querySelector('div[dir="ltr"]');
+    expect(annotatedContainer).not.toBeNull();
+
+    // Hebrew toolbar, reset button, and landmark tooltip on hover
+    expect(getByRole('button', { name: 'איפוס נקודות' })).toBeTruthy();
+    const handles = getAllByRole('slider');
+    expect(handles[0].getAttribute('aria-label')).toBe('עין שמאל');
+    fireEvent.pointerEnter(handles[0]);
+    expect(getByText('עין שמאל')).toBeTruthy();
+  });
 });

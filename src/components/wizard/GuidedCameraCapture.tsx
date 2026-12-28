@@ -19,6 +19,8 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nProvider';
+import { interpolate, type Messages } from '../../lib/i18n/locales';
 import { detectPoseOnCanvas } from '../../lib/cv/pose-detector';
 import {
   evaluateLiveScanFrame,
@@ -124,16 +126,62 @@ function getGuideSilhouettePath(view: ViewType): string {
   return 'M120 30 C102 30 92 44 92 60 C92 75 100 86 108 90 L108 104 C82 108 66 122 62 146 L52 248 C51 256 58 260 65 256 L78 164 L82 242 L80 436 C80 446 88 452 96 452 L104 452 C110 452 114 446 114 436 L116 286 L124 286 L126 436 C126 446 130 452 136 452 L144 452 C152 452 160 446 160 436 L158 242 L162 164 L175 256 C182 260 189 256 188 248 L178 146 C174 122 158 108 132 104 L132 90 C140 86 148 75 148 60 C148 44 138 30 120 30 Z';
 }
 
-function speakText(text: string, enabled: boolean): void {
+function speakText(text: string, enabled: boolean, lang: string): void {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang;
     utterance.rate = 1.02;
     window.speechSynthesis.speak(utterance);
   } catch {
     // Progressive enhancement
   }
+}
+
+function getLocalizedPhoneLevelGuidance(
+  level: PhoneLevelStatus,
+  cameraMessages: Messages['camera'],
+): string {
+  if (!level.hasSensor) {
+    return cameraMessages.phoneLevel.noSensor;
+  }
+  if (!level.pitchOk) {
+    return (level.pitchDeg ?? 90) < 90
+      ? cameraMessages.phoneLevel.tiltForward
+      : cameraMessages.phoneLevel.tiltBack;
+  }
+  if (!level.rollOk) {
+    return cameraMessages.phoneLevel.straightenRoll;
+  }
+  return cameraMessages.phoneLevel.ready;
+}
+
+function getLocalizedLiveCoaching(
+  feedback: LiveScanFeedback,
+  activeView: ViewType,
+  cameraMessages: Messages['camera'],
+): { headline: string; spoken: string } {
+  if (feedback.status === 'wrong_facing') {
+    const pose = cameraMessages.poses[activeView];
+    return {
+      headline: pose.wrongFacingHeadline,
+      spoken: pose.wrongFacingSpoken,
+    };
+  }
+
+  if (feedback.status === 'center_body') {
+    const lower = feedback.headline.toLowerCase();
+    if (lower.includes('left')) {
+      return cameraMessages.liveCoaching.centerLeft;
+    }
+    if (lower.includes('right')) {
+      return cameraMessages.liveCoaching.centerRight;
+    }
+    return cameraMessages.liveCoaching.center_body;
+  }
+
+  return cameraMessages.liveCoaching[feedback.status];
 }
 
 export function GuidedCameraCapture({
@@ -146,6 +194,9 @@ export function GuidedCameraCapture({
   onSequenceComplete,
   onSwitchToUpload,
 }: GuidedCameraCaptureProps) {
+  const { messages, speechLang } = useI18n();
+  const t = messages.camera;
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -183,7 +234,7 @@ export function GuidedCameraCapture({
   const activeView: ViewType =
     retakeOnlyView ??
     GUIDED_CAPTURE_SEQUENCE[Math.min(stepIndex, GUIDED_CAPTURE_SEQUENCE.length - 1)];
-  const activePose = GUIDED_POSE_STEPS[activeView];
+  const activePose = t.poses[activeView];
 
   const clearPendingTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -256,9 +307,9 @@ export function GuidedCameraCapture({
         return;
       }
       lastSpokenRef.current = { text, at: now };
-      speakText(text, true);
+      speakText(text, true, speechLang);
     },
-    [voiceEnabled],
+    [speechLang, voiceEnabled],
   );
 
   const releaseWakeLock = useCallback(() => {
@@ -361,9 +412,7 @@ export function GuidedCameraCapture({
         !navigator.mediaDevices ||
         typeof navigator.mediaDevices.getUserMedia !== 'function'
       ) {
-        setCameraError(
-          'Camera access is not available in this browser. You can upload 4 photos instead.',
-        );
+        setCameraError(t.setup.cameraUnavailable);
         return;
       }
 
@@ -405,7 +454,7 @@ export function GuidedCameraCapture({
         if (targetPhase === 'scanning') {
           setCountdownLeft(scanMode === 'timer' ? timerSeconds : null);
           const startView = singleRetakeView ?? GUIDED_CAPTURE_SEQUENCE[0];
-          speakText(GUIDED_POSE_STEPS[startView].spokenPrompt, voiceEnabled);
+          speakText(t.poses[startView].spokenPrompt, voiceEnabled, speechLang);
         } else {
           setCountdownLeft(null);
         }
@@ -414,12 +463,21 @@ export function GuidedCameraCapture({
         setPhase('setup');
         setCameraError(
           err instanceof Error
-            ? `Could not access camera: ${err.message}`
-            : 'Could not access camera. Check permissions or upload photos instead.',
+            ? interpolate(t.setup.cameraAccessError, { message: err.message })
+            : t.setup.cameraPermissionError,
         );
       }
     },
-    [acquireWakeLock, scanMode, stopCameraStream, timerSeconds, unlockAudio, voiceEnabled],
+    [
+      acquireWakeLock,
+      scanMode,
+      speechLang,
+      stopCameraStream,
+      t,
+      timerSeconds,
+      unlockAudio,
+      voiceEnabled,
+    ],
   );
 
   const captureCurrentFrame = useCallback(async (view: ViewType): Promise<File | null> => {
@@ -476,7 +534,13 @@ export function GuidedCameraCapture({
 
     // Single-view retake returns directly to 4-photo review
     if (retakeOnlyView) {
-      speakText(`${GUIDED_POSE_STEPS[viewToCapture].shortLabel} updated.`, voiceEnabled);
+      speakText(
+        interpolate(t.liveCoaching.viewUpdatedSpoken, {
+          view: t.poses[viewToCapture].shortLabel,
+        }),
+        voiceEnabled,
+        speechLang,
+      );
       stopCameraStream();
       setRetakeOnlyView(null);
       setPhase('review');
@@ -485,14 +549,20 @@ export function GuidedCameraCapture({
 
     const nextIdx = stepIndex + 1;
     if (nextIdx >= GUIDED_CAPTURE_SEQUENCE.length) {
-      speakText('All 4 photos captured. Review your photos or continue to analysis.', voiceEnabled);
+      speakText(t.liveCoaching.allCapturedSpoken, voiceEnabled, speechLang);
       stopCameraStream();
       setPhase('review');
     } else {
       const nextView = GUIDED_CAPTURE_SEQUENCE[nextIdx];
       setStepIndex(nextIdx);
       setPhase('transition');
-      speakText(`Captured! ${GUIDED_POSE_STEPS[nextView].spokenPrompt}`, voiceEnabled);
+      speakText(
+        interpolate(t.liveCoaching.capturedNextSpoken, {
+          prompt: t.poses[nextView].spokenPrompt,
+        }),
+        voiceEnabled,
+        speechLang,
+      );
     }
   }, [
     activeView,
@@ -500,8 +570,10 @@ export function GuidedCameraCapture({
     onCaptureView,
     playTone,
     retakeOnlyView,
+    speechLang,
     stepIndex,
     stopCameraStream,
+    t,
     voiceEnabled,
   ]);
 
@@ -560,11 +632,13 @@ export function GuidedCameraCapture({
           detection.landmarks.length >= 33 ? detection.landmarks : null;
         setLiveFeedback(feedback);
 
+        const localizedCoaching = getLocalizedLiveCoaching(feedback, activeView, t);
+
         if (feedback.isReadyToCount) {
           missStreakRef.current = 0;
           setCountdownLeft((prev) => {
             if (prev === null) {
-              speakThrottled('Hold still.', 2500);
+              speakThrottled(t.liveCoaching.ready.spoken, 2500);
               return smartHoldSeconds;
             }
             return prev;
@@ -574,7 +648,7 @@ export function GuidedCameraCapture({
           missStreakRef.current += 1;
           if (missStreakRef.current >= 2) {
             setCountdownLeft(null);
-            speakThrottled(feedback.spokenCue, 3800);
+            speakThrottled(localizedCoaching.spoken, 3800);
           }
         }
       } catch {
@@ -603,6 +677,7 @@ export function GuidedCameraCapture({
     pollIntervalMs,
     smartHoldSeconds,
     speakThrottled,
+    t,
   ]);
 
   // Countdown tick effect (shared by Smart Auto lock-on countdown AND Simple Timer countdown)
@@ -659,14 +734,20 @@ export function GuidedCameraCapture({
       // Extra 3s walk-back buffer on the very first shot in manual timer mode
       setCountdownLeft(timerSeconds + 3);
       speakText(
-        `Step back now. ${GUIDED_POSE_STEPS[activeView].spokenPrompt}`,
+        interpolate(t.liveCoaching.startTimerSpoken, {
+          prompt: t.poses[activeView].spokenPrompt,
+        }),
         voiceEnabled,
+        speechLang,
       );
     } else {
       setCountdownLeft(null);
       speakText(
-        `Step back until your whole body fits inside the outline. ${GUIDED_POSE_STEPS[activeView].spokenPrompt}`,
+        interpolate(t.liveCoaching.startSmartSpoken, {
+          prompt: t.poses[activeView].spokenPrompt,
+        }),
         voiceEnabled,
+        speechLang,
       );
     }
   };
@@ -698,7 +779,7 @@ export function GuidedCameraCapture({
   if (phase === 'setup' || phase === 'opening') {
     return (
       <section
-        aria-label="Automatic hands-free phone posture scan"
+        aria-label={t.setup.sectionAria}
         className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-5 shadow-xs"
       >
         <div className="flex flex-col gap-4">
@@ -707,20 +788,14 @@ export function GuidedCameraCapture({
               <Smartphone className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-base font-bold tracking-tight text-[#0F172A]">
-                Automatic Hands-Free Phone Scan
-              </h2>
-              <p className="mt-0.5 text-sm text-[#64748B]">
-                Opens a full-screen front-camera scanner with a live phone leveler, voice coaching,
-                and automatic pose detection. Just prop your phone upright, walk back, and the
-                countdown starts automatically once your full body is aligned.
-              </p>
+              <h2 className="text-base font-bold tracking-tight text-[#0F172A]">{t.setup.title}</h2>
+              <p className="mt-0.5 text-sm text-[#64748B]">{t.setup.description}</p>
             </div>
           </div>
 
           <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {GUIDED_CAPTURE_SEQUENCE.map((view, idx) => {
-              const info = GUIDED_POSE_STEPS[view];
+              const info = t.poses[view];
               return (
                 <li
                   key={view}
@@ -737,10 +812,12 @@ export function GuidedCameraCapture({
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-[#0F172A]">Capture mode:</span>
+              <span className="text-xs font-semibold text-[#0F172A]">
+                {t.setup.captureModeLabel}
+              </span>
               <div
                 role="group"
-                aria-label="Scan trigger mode"
+                aria-label={t.setup.scanTriggerModeAria}
                 className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-0.5 text-xs"
               >
                 <button
@@ -754,7 +831,7 @@ export function GuidedCameraCapture({
                   }
                 >
                   <Sparkles className="h-3 w-3" aria-hidden="true" />
-                  Smart Auto-Detect
+                  {t.setup.smartAutoDetect}
                 </button>
                 <button
                   type="button"
@@ -767,7 +844,7 @@ export function GuidedCameraCapture({
                   }
                 >
                   <Timer className="h-3 w-3" aria-hidden="true" />
-                  Simple Timer ({timerSeconds}s)
+                  {interpolate(t.setup.simpleTimerWithSec, { seconds: timerSeconds })}
                 </button>
               </div>
             </div>
@@ -783,13 +860,13 @@ export function GuidedCameraCapture({
               ) : (
                 <VolumeX className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
               )}
-              {voiceEnabled ? 'Voice Coach: ON' : 'Voice Coach: OFF'}
+              {voiceEnabled ? t.setup.voiceCoachOn : t.setup.voiceCoachOff}
             </button>
           </div>
 
           {scanMode === 'timer' ? (
             <div className="flex items-center gap-2.5 text-xs">
-              <span className="font-semibold text-[#64748B]">Seconds per photo:</span>
+              <span className="font-semibold text-[#64748B]">{t.setup.secondsPerPhoto}</span>
               {[3, 5, 8].map((sec) => (
                 <button
                   key={sec}
@@ -802,7 +879,7 @@ export function GuidedCameraCapture({
                       : 'rounded-md border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1 font-medium text-[#64748B]'
                   }
                 >
-                  {sec}s
+                  {interpolate(t.setup.secondsUnit, { seconds: sec })}
                 </button>
               ))}
             </div>
@@ -823,7 +900,7 @@ export function GuidedCameraCapture({
                 className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] hover:bg-slate-800"
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                Switch to Photo Upload
+                {t.setup.switchToUpload}
               </button>
             </div>
           ) : null}
@@ -836,7 +913,7 @@ export function GuidedCameraCapture({
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-6 py-3.5 text-sm font-bold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800 disabled:opacity-60"
             >
               <Camera className="h-4 w-4" aria-hidden="true" />
-              {phase === 'opening' ? 'Opening Front Camera...' : 'Start Automatic Phone Scan'}
+              {phase === 'opening' ? t.setup.openingCamera : t.setup.startScan}
             </button>
 
             <button
@@ -845,7 +922,7 @@ export function GuidedCameraCapture({
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#64748B] hover:bg-slate-50 hover:text-[#0F172A]"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              Upload 4 existing photos instead
+              {t.setup.uploadInstead}
             </button>
           </div>
         </div>
@@ -859,20 +936,20 @@ export function GuidedCameraCapture({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Review captured posture photos"
+        aria-label={t.review.dialogAria}
         className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col bg-[#0F172A] text-white"
       >
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3.5">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-              Scan Complete
+              {t.review.scanComplete}
             </p>
-            <h2 className="text-base font-bold">Review your 4 photos</h2>
+            <h2 className="text-base font-bold">{t.review.title}</h2>
           </div>
           <button
             type="button"
             onClick={handleCancelScanner}
-            aria-label="Close scanner"
+            aria-label={t.controls.closeScannerAria}
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-200 hover:bg-slate-700"
           >
             <X className="h-5 w-5" aria-hidden="true" />
@@ -883,7 +960,7 @@ export function GuidedCameraCapture({
           <div className="mx-auto grid max-w-lg grid-cols-2 gap-3">
             {GUIDED_CAPTURE_SEQUENCE.map((view) => {
               const url = capturedPreviews[view];
-              const info = GUIDED_POSE_STEPS[view];
+              const info = t.poses[view];
               return (
                 <div
                   key={view}
@@ -893,12 +970,12 @@ export function GuidedCameraCapture({
                     {url ? (
                       <img
                         src={url}
-                        alt={`${info.shortLabel} captured preview`}
+                        alt={interpolate(t.review.previewAlt, { view: info.shortLabel })}
                         className="h-full w-full object-cover"
                       />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-slate-500">
-                        Captured
+                        {t.review.capturedFallback}
                       </div>
                     )}
                     <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-slate-950/80 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
@@ -912,7 +989,7 @@ export function GuidedCameraCapture({
                     className="flex w-full items-center justify-center gap-1.5 border-t border-slate-800 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Retake {info.shortLabel}
+                    {interpolate(t.review.retakeView, { view: info.shortLabel })}
                   </button>
                 </div>
               );
@@ -926,8 +1003,8 @@ export function GuidedCameraCapture({
             onClick={handleFinishReview}
             className="inline-flex w-full max-w-md items-center justify-center gap-2 rounded-xl bg-[#10B981] px-6 py-3.5 text-sm font-bold text-slate-950 shadow-sm hover:bg-emerald-400"
           >
-            Continue to Analysis
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            {t.review.continueToAnalysis}
+            <ArrowRight className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -936,6 +1013,10 @@ export function GuidedCameraCapture({
 
   // --- FULL-SCREEN IMMERSIVE CAMERA SCANNER (100dvh, readable from 2-3 meters!) ---
   const isAligned = scanMode === 'smart' && liveFeedback?.isReadyToCount === true;
+  const localizedLiveCoaching = liveFeedback
+    ? getLocalizedLiveCoaching(liveFeedback, activeView, t)
+    : null;
+  const localizedPhoneGuidance = getLocalizedPhoneLevelGuidance(phoneLevel, t);
   const ringProgress =
     countdownLeft !== null
       ? Math.max(
@@ -957,77 +1038,80 @@ export function GuidedCameraCapture({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Live guided camera viewport"
+      aria-label={t.controls.viewportAria}
       className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col overflow-hidden bg-black text-white select-none"
     >
-      {/* Full-bleed camera feed */}
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted
-        className={`absolute inset-0 h-full w-full object-cover ${
-          facingMode === 'user' ? '-scale-x-100' : ''
-        }`}
-      />
-
-      {/* Full-body anatomical silhouette & live joint feedback SVG */}
-      <svg
-        viewBox="0 0 240 480"
-        preserveAspectRatio="xMidYMid meet"
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full p-14"
-      >
-        <path
-          d={getGuideSilhouettePath(activeView)}
-          fill={isAligned ? 'rgba(16, 185, 129, 0.14)' : 'rgba(15, 23, 42, 0.08)'}
-          stroke={silhouetteStroke}
-          strokeWidth={isAligned ? 3 : 2}
-          strokeDasharray={isAligned ? undefined : '8 6'}
+      {/* Full-bleed camera feed + silhouette/skeleton overlay explicitly dir="ltr" */}
+      <div dir="ltr" className="pointer-events-none absolute inset-0">
+        <video
+          ref={videoRef}
+          dir="ltr"
+          autoPlay
+          playsInline
+          muted
+          className={`absolute inset-0 h-full w-full object-cover ${
+            facingMode === 'user' ? '-scale-x-100' : ''
+          }`}
         />
-      </svg>
 
-      {/* Live detected pose skeleton dots (subtle visual lock-on confirmation from across the room) */}
-      {phase === 'scanning' && scanMode === 'smart' && liveLandmarks ? (
+        {/* Full-body anatomical silhouette & live joint feedback SVG */}
         <svg
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
+          viewBox="0 0 240 480"
+          preserveAspectRatio="xMidYMid meet"
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full"
+          className="pointer-events-none absolute inset-0 h-full w-full p-14"
         >
-          {LIVE_SKELETON_EDGES.map(([a, b]) => {
-            const pA = liveLandmarks[a];
-            const pB = liveLandmarks[b];
-            const x1 = (facingMode === 'user' ? 1 - pA.x : pA.x) * 100;
-            const x2 = (facingMode === 'user' ? 1 - pB.x : pB.x) * 100;
-            return (
-              <line
-                key={`${a}-${b}`}
-                x1={x1}
-                y1={pA.y * 100}
-                x2={x2}
-                y2={pB.y * 100}
-                stroke={isAligned ? '#34D399' : '#FACC15'}
-                strokeWidth={0.5}
-                strokeOpacity={0.85}
-              />
-            );
-          })}
-          {LIVE_SKELETON_JOINTS.map((idx) => {
-            const pt = liveLandmarks[idx];
-            const cx = (facingMode === 'user' ? 1 - pt.x : pt.x) * 100;
-            return (
-              <circle
-                key={idx}
-                cx={cx}
-                cy={pt.y * 100}
-                r={0.95}
-                fill={isAligned ? '#34D399' : '#FACC15'}
-              />
-            );
-          })}
+          <path
+            d={getGuideSilhouettePath(activeView)}
+            fill={isAligned ? 'rgba(16, 185, 129, 0.14)' : 'rgba(15, 23, 42, 0.08)'}
+            stroke={silhouetteStroke}
+            strokeWidth={isAligned ? 3 : 2}
+            strokeDasharray={isAligned ? undefined : '8 6'}
+          />
         </svg>
-      ) : null}
+
+        {/* Live detected pose skeleton dots (subtle visual lock-on confirmation from across the room) */}
+        {phase === 'scanning' && scanMode === 'smart' && liveLandmarks ? (
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          >
+            {LIVE_SKELETON_EDGES.map(([a, b]) => {
+              const pA = liveLandmarks[a];
+              const pB = liveLandmarks[b];
+              const x1 = (facingMode === 'user' ? 1 - pA.x : pA.x) * 100;
+              const x2 = (facingMode === 'user' ? 1 - pB.x : pB.x) * 100;
+              return (
+                <line
+                  key={`${a}-${b}`}
+                  x1={x1}
+                  y1={pA.y * 100}
+                  x2={x2}
+                  y2={pB.y * 100}
+                  stroke={isAligned ? '#34D399' : '#FACC15'}
+                  strokeWidth={0.5}
+                  strokeOpacity={0.85}
+                />
+              );
+            })}
+            {LIVE_SKELETON_JOINTS.map((idx) => {
+              const pt = liveLandmarks[idx];
+              const cx = (facingMode === 'user' ? 1 - pt.x : pt.x) * 100;
+              return (
+                <circle
+                  key={idx}
+                  cx={cx}
+                  cy={pt.y * 100}
+                  r={0.95}
+                  fill={isAligned ? '#34D399' : '#FACC15'}
+                />
+              );
+            })}
+          </svg>
+        ) : null}
+      </div>
 
       {/* Top HUD Bar */}
       <div className="relative z-10 flex flex-col gap-2 bg-gradient-to-b from-black/80 via-black/50 to-transparent px-4 pb-6 pt-3">
@@ -1048,7 +1132,7 @@ export function GuidedCameraCapture({
                         : 'rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-slate-300'
                   }
                 >
-                  {i + 1}. {GUIDED_POSE_STEPS[v].shortLabel}
+                  {i + 1}. {t.poses[v].shortLabel}
                 </span>
               );
             })}
@@ -1058,7 +1142,7 @@ export function GuidedCameraCapture({
             <button
               type="button"
               onClick={() => setVoiceEnabled((v) => !v)}
-              aria-label={voiceEnabled ? 'Mute voice coaching' : 'Enable voice coaching'}
+              aria-label={voiceEnabled ? t.controls.muteVoiceAria : t.controls.enableVoiceAria}
               className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs hover:bg-black/80"
             >
               {voiceEnabled ? (
@@ -1076,7 +1160,7 @@ export function GuidedCameraCapture({
                   retakeOnlyView,
                 )
               }
-              aria-label="Switch camera"
+              aria-label={t.controls.switchCameraAria}
               className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs hover:bg-black/80"
             >
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -1084,7 +1168,7 @@ export function GuidedCameraCapture({
             <button
               type="button"
               onClick={handleCancelScanner}
-              aria-label="Close camera"
+              aria-label={t.controls.closeCameraAria}
               className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs hover:bg-black/80"
             >
               <X className="h-5 w-5" aria-hidden="true" />
@@ -1103,10 +1187,13 @@ export function GuidedCameraCapture({
           {phase === 'ready' ? (
             <>
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                Prop Phone Upright · {facingMode === 'user' ? 'Front' : 'Rear'} Camera
+                {interpolate(t.phoneLevel.propHeader, {
+                  camera:
+                    facingMode === 'user' ? t.phoneLevel.frontCamera : t.phoneLevel.rearCamera,
+                })}
               </p>
               <p className="mt-0.5 text-lg font-extrabold leading-tight">
-                {phoneLevel.guidance}
+                {localizedPhoneGuidance}
               </p>
               {phoneLevel.hasSensor ? (
                 <div
@@ -1120,7 +1207,10 @@ export function GuidedCameraCapture({
                     aria-hidden="true"
                   />
                   <span>
-                    Upright: {phoneLevel.pitchDeg}° · Roll: {phoneLevel.rollDeg}°
+                    {interpolate(t.phoneLevel.readout, {
+                      pitch: phoneLevel.pitchDeg ?? 0,
+                      roll: phoneLevel.rollDeg ?? 0,
+                    })}
                   </span>
                 </div>
               ) : null}
@@ -1128,7 +1218,7 @@ export function GuidedCameraCapture({
           ) : phase === 'transition' ? (
             <>
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                Captured! Next: Step {stepIndex + 1} of 4
+                {interpolate(t.controls.capturedNextStep, { step: stepIndex + 1 })}
               </p>
               <p className="mt-0.5 text-xl font-extrabold leading-tight">
                 {activePose.headline}
@@ -1138,25 +1228,24 @@ export function GuidedCameraCapture({
             <>
               <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
                 {retakeOnlyView
-                  ? `Retaking · ${activePose.shortLabel}`
-                  : `Step ${stepIndex + 1} of 4 · ${activePose.shortLabel}`}
+                  ? interpolate(t.controls.retakingView, { view: activePose.shortLabel })
+                  : interpolate(t.controls.stepOfTotal, {
+                      step: stepIndex + 1,
+                      view: activePose.shortLabel,
+                    })}
               </p>
               <p
                 data-testid="live-coaching-headline"
                 className="mt-0.5 text-xl font-extrabold leading-tight"
               >
-                {scanMode === 'smart' && liveFeedback
-                  ? liveFeedback.headline
+                {scanMode === 'smart' && localizedLiveCoaching
+                  ? localizedLiveCoaching.headline
                   : activePose.headline}
               </p>
               {scanMode === 'smart' && trackerState === 'loading' ? (
-                <p className="mt-1 text-xs text-slate-300">
-                  Warming up on-device pose tracker...
-                </p>
+                <p className="mt-1 text-xs text-slate-300">{t.controls.trackerLoading}</p>
               ) : scanMode === 'smart' && trackerState === 'error' ? (
-                <p className="mt-1 text-xs text-amber-300">
-                  Live pose tracker unavailable — switch to Simple Timer below.
-                </p>
+                <p className="mt-1 text-xs text-amber-300">{t.controls.trackerError}</p>
               ) : null}
             </>
           )}
@@ -1199,7 +1288,7 @@ export function GuidedCameraCapture({
         ) : phase === 'transition' ? (
           <div className="rounded-2xl bg-emerald-600/95 px-6 py-4 text-center shadow-xl">
             <CheckCircle2 className="mx-auto h-8 w-8 text-white" aria-hidden="true" />
-            <p className="mt-1 text-lg font-extrabold text-white">Captured!</p>
+            <p className="mt-1 text-lg font-extrabold text-white">{t.controls.capturedBadge}</p>
           </div>
         ) : null}
       </div>
@@ -1209,7 +1298,7 @@ export function GuidedCameraCapture({
         {/* Live Mode Switcher (Smart Auto vs Simple Timer) */}
         <div
           role="group"
-          aria-label="In-scanner mode toggle"
+          aria-label={t.controls.modeToggleAria}
           className="inline-flex rounded-full bg-slate-900/90 p-1 text-xs ring-1 ring-white/15"
         >
           <button
@@ -1223,7 +1312,7 @@ export function GuidedCameraCapture({
             }
           >
             <Sparkles className="h-3 w-3" aria-hidden="true" />
-            Smart Auto
+            {t.controls.smartAutoShort}
           </button>
           <button
             type="button"
@@ -1236,7 +1325,7 @@ export function GuidedCameraCapture({
             }
           >
             <Timer className="h-3 w-3" aria-hidden="true" />
-            Simple Timer
+            {t.controls.simpleTimerShort}
           </button>
         </div>
 
@@ -1247,7 +1336,7 @@ export function GuidedCameraCapture({
             className="inline-flex w-full max-w-sm items-center justify-center gap-2 rounded-2xl bg-[#10B981] px-6 py-4 text-base font-extrabold text-slate-950 shadow-lg hover:bg-emerald-400"
           >
             <Camera className="h-5 w-5" aria-hidden="true" />
-            I&apos;m Ready — Start Auto-Scan
+            {t.controls.readyStartButton}
           </button>
         ) : (
           <div className="flex items-center gap-3">
@@ -1259,12 +1348,12 @@ export function GuidedCameraCapture({
               {paused ? (
                 <>
                   <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                  Resume
+                  {t.controls.resume}
                 </>
               ) : (
                 <>
                   <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                  Pause
+                  {t.controls.pause}
                 </>
               )}
             </button>
@@ -1274,14 +1363,14 @@ export function GuidedCameraCapture({
               className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-slate-200"
             >
               <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-              Snap Now
+              {t.controls.snapNow}
             </button>
             <button
               type="button"
               onClick={handleCancelScanner}
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900/90 px-4 py-2.5 text-xs font-semibold text-slate-300 ring-1 ring-white/15 hover:bg-slate-800"
             >
-              Cancel
+              {t.controls.cancel}
             </button>
           </div>
         )}

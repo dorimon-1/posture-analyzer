@@ -75,6 +75,7 @@ vi.mock('@/lib/auth', () => ({
   getEnabledOAuthProviders: (...args: unknown[]) => getEnabledOAuthProvidersMock(...args),
 }));
 
+import { I18nProvider } from '@/components/i18n/I18nProvider';
 import { AuthForm, sanitizeNextPath } from '../AuthForm';
 import { AppHeader } from '../../layout/AppHeader';
 import LoginPage from '../../../app/(auth)/login/page';
@@ -358,5 +359,36 @@ describe('Auth Server Pages (/login & /signup)', () => {
     expect(signupView.getByRole('button', { name: /create account/i })).toBeTruthy();
     expect(signupView.queryByRole('button', { name: /google/i })).not.toBeNull();
     expect(signupView.queryByRole('button', { name: /github/i })).toBeNull();
+    expect(signupView.getByRole('button', { name: 'EN' })).toBeTruthy();
+    expect(signupView.getByRole('button', { name: 'עב' })).toBeTruthy();
+  });
+
+  it('renders AuthForm and AppHeader in Hebrew when wrapped in I18nProvider initialLocale="he"', async () => {
+    const { getByRole, getByText, getAllByRole, findByRole, unmount } = render(
+      <I18nProvider initialLocale="he">
+        <AppHeader
+          user={{ id: 'u1', name: 'Dr. Jordan Lee', email: 'jordan@clinic.io' }}
+        />
+        <AuthForm mode="login" enabledOAuth={{ google: true, github: false }} />
+      </I18nProvider>,
+    );
+
+    expect(getByText('מערכת ניתוח יציבה')).toBeTruthy();
+    expect(getByText('לוח בקרה')).toBeTruthy();
+    expect(getByText('+ בדיקה חדשה')).toBeTruthy();
+    expect(getByRole('button', { name: 'התנתקות' })).toBeTruthy();
+    expect(getByText('ברוכים השבים')).toBeTruthy();
+    expect(getByRole('button', { name: 'המשך עם Google' })).toBeTruthy();
+
+    fireEvent.click(getByRole('button', { name: 'התחברות' }));
+    const alert = await findByRole('alert');
+    expect(alert.textContent).toContain('נא להזין כתובת אימייל תקינה.');
+
+    // Switching language via LanguageSwitcher updates labels back to English
+    const enButtons = getAllByRole('button', { name: 'EN' });
+    fireEvent.click(enButtons[0]);
+    expect(getByText('Welcome back')).toBeTruthy();
+    expect(getByText('Dashboard')).toBeTruthy();
+    unmount();
   });
 });

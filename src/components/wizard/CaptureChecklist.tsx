@@ -1,6 +1,7 @@
 'use client';
 
 import { Camera, Footprints, Maximize2, ShieldCheck, Shirt } from 'lucide-react';
+import { useI18n } from '../i18n/I18nProvider';
 import type { FrontBlurStyle } from '../../lib/posture/types';
 
 export interface CaptureChecklistProps {
@@ -10,31 +11,11 @@ export interface CaptureChecklistProps {
   onFrontBlurStyleChange: (style: FrontBlurStyle) => void;
 }
 
-const CAPTURE_TIPS = [
-  {
-    id: 'clothing',
-    title: 'Fitted clothing',
-    detail: 'Wear fitted athletic clothes so shoulders, hips, knees, and ankles stay unobstructed.',
-    Icon: Shirt,
-  },
-  {
-    id: 'feet',
-    title: 'Bare feet pointing straight',
-    detail: 'Stand barefoot, hip-width apart, weight evenly distributed with toes pointing straight.',
-    Icon: Footprints,
-  },
-  {
-    id: 'camera',
-    title: 'Rear camera / non-mirrored',
-    detail: 'Use a non-mirrored rear camera on a level tripod at waist-to-chest height.',
-    Icon: Camera,
-  },
-  {
-    id: 'framing',
-    title: 'Full body & 90° side turns',
-    detail: 'Keep your full body head-to-ankle in frame and turn a clean 90° for both side photos.',
-    Icon: Maximize2,
-  },
+const CAPTURE_TIP_ITEMS = [
+  { id: 'clothing', Icon: Shirt },
+  { id: 'feet', Icon: Footprints },
+  { id: 'camera', Icon: Camera },
+  { id: 'framing', Icon: Maximize2 },
 ] as const;
 
 export function CaptureChecklist({
@@ -43,19 +24,18 @@ export function CaptureChecklist({
   onFaceBlurChange,
   onFrontBlurStyleChange,
 }: CaptureChecklistProps) {
+  const { messages } = useI18n();
+  const t = messages.checklist;
+
   return (
     <section
-      aria-label="Capture checklist and privacy controls"
+      aria-label={t.sectionAria}
       className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-5 shadow-xs"
     >
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h2 className="text-sm font-semibold tracking-tight text-[#0F172A]">
-            Photo Capture Checklist
-          </h2>
-          <p className="mt-0.5 text-xs text-[#64748B]">
-            Follow these 4 setup guidelines for reliable, repeatable landmark detection.
-          </p>
+          <h2 className="text-sm font-semibold tracking-tight text-[#0F172A]">{t.title}</h2>
+          <p className="mt-0.5 text-xs text-[#64748B]">{t.subtitle}</p>
         </div>
 
         {/* Client-side privacy control bar */}
@@ -71,7 +51,7 @@ export function CaptureChecklist({
               className={`h-4 w-4 ${faceBlurApplied ? 'text-[#10B981]' : 'text-slate-400'}`}
               aria-hidden="true"
             />
-            <span>Blur face before upload</span>
+            <span>{t.blurFaceLabel}</span>
           </label>
 
           <span
@@ -81,13 +61,13 @@ export function CaptureChecklist({
                 : 'inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200'
             }
           >
-            {faceBlurApplied ? 'Face Blur: ON (applied before upload)' : 'Face Blur: OFF'}
+            {faceBlurApplied ? t.faceBlurOn : t.faceBlurOff}
           </span>
 
           {faceBlurApplied ? (
             <div
               role="group"
-              aria-label="Front face blur style"
+              aria-label={t.blurStyleAria}
               className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-0.5 text-[11px]"
             >
               <button
@@ -100,7 +80,7 @@ export function CaptureChecklist({
                     : 'rounded-md px-2.5 py-1 font-medium text-[#64748B] transition-colors hover:text-[#0F172A]'
                 }
               >
-                Full face
+                {t.fullFace}
               </button>
               <button
                 type="button"
@@ -112,7 +92,7 @@ export function CaptureChecklist({
                     : 'rounded-md px-2.5 py-1 font-medium text-[#64748B] transition-colors hover:text-[#0F172A]'
                 }
               >
-                Eye strip
+                {t.eyeStrip}
               </button>
             </div>
           ) : null}
@@ -120,20 +100,23 @@ export function CaptureChecklist({
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {CAPTURE_TIPS.map(({ id, title, detail, Icon }) => (
-          <div
-            key={id}
-            className="flex items-start gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3"
-          >
-            <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A]">
-              <Icon className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+        {CAPTURE_TIP_ITEMS.map(({ id, Icon }) => {
+          const tip = t.tips[id];
+          return (
+            <div
+              key={id}
+              className="flex items-start gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3"
+            >
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A]">
+                <Icon className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#0F172A]">{tip.title}</p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[#64748B]">{tip.detail}</p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-[#0F172A]">{title}</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-[#64748B]">{detail}</p>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </section>
   );

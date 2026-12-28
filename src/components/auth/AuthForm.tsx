@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { AlertCircle, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
 import type { EnabledOAuthProviders } from '@/lib/auth';
+import { interpolate } from '@/lib/i18n/locales';
+import { useI18n } from '@/components/i18n/I18nProvider';
 import { PostureCheckLogo } from '@/components/layout/AppHeader';
 
 export interface AuthFormProps {
@@ -71,6 +73,7 @@ export function AuthForm({
   nextPath,
 }: AuthFormProps) {
   const router = useRouter();
+  const { messages } = useI18n();
   const providers: EnabledOAuthProviders = enabledOAuth ??
     oauthProviders ?? {
       google: false,
@@ -100,16 +103,16 @@ export function AuthForm({
     const trimmedName = name.trim();
 
     if (isSignup && trimmedName.length < 2) {
-      return 'Please enter your full name.';
+      return messages.auth.errors.invalidName;
     }
     if (!EMAIL_PATTERN.test(trimmedEmail)) {
-      return 'Please enter a valid email address.';
+      return messages.auth.errors.invalidEmail;
     }
     if (!password) {
-      return 'Please enter your password.';
+      return messages.auth.errors.missingPassword;
     }
     if (isSignup && password.length < 8) {
-      return 'Password must be at least 8 characters long.';
+      return messages.auth.errors.shortPassword;
     }
     return null;
   }
@@ -146,8 +149,8 @@ export function AuthForm({
         setErrorMessage(
           result.error.message ||
             (isSignup
-              ? 'Unable to create your account. Please try again.'
-              : 'Invalid email or password.'),
+              ? messages.auth.errors.signupFailed
+              : messages.auth.errors.invalidCredentials),
         );
         return;
       }
@@ -156,8 +159,8 @@ export function AuthForm({
       router.refresh();
     } catch (err) {
       const fallback = isSignup
-        ? 'Unable to create your account. Please try again.'
-        : 'Unable to sign in right now. Please try again.';
+        ? messages.auth.errors.signupFailed
+        : messages.auth.errors.signInFailed;
       setErrorMessage(err instanceof Error && err.message ? err.message : fallback);
     } finally {
       setSubmitting(false);
@@ -168,6 +171,7 @@ export function AuthForm({
     if (submitting || socialPending) return;
     setErrorMessage(null);
     setSocialPending(provider);
+    const providerName = provider === 'google' ? 'Google' : 'GitHub';
     try {
       const result = await authClient.signIn.social({
         provider,
@@ -175,14 +179,15 @@ export function AuthForm({
       });
       if (result?.error) {
         setErrorMessage(
-          result.error.message || `Unable to continue with ${provider === 'google' ? 'Google' : 'GitHub'}.`,
+          result.error.message ||
+            interpolate(messages.auth.errors.oauthFailed, { provider: providerName }),
         );
       }
     } catch (err) {
       setErrorMessage(
         err instanceof Error && err.message
           ? err.message
-          : `Unable to continue with ${provider === 'google' ? 'Google' : 'GitHub'}.`,
+          : interpolate(messages.auth.errors.oauthFailed, { provider: providerName }),
       );
     } finally {
       setSocialPending(null);
@@ -196,20 +201,18 @@ export function AuthForm({
           <div className="mb-3 flex items-center gap-2.5">
             <PostureCheckLogo size={34} />
             <span className="text-lg font-semibold tracking-tight text-[#0F172A]">
-              PostureCheck
+              {messages.common.appName}
             </span>
           </div>
           <div className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/70 px-3 py-1 text-[11px] font-medium text-emerald-800">
             <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
-            Private · Local Pose Analysis · Zero-LLM
+            {messages.auth.privacyBadge}
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
-            {isSignup ? 'Create your account' : 'Welcome back'}
+            {isSignup ? messages.auth.signupHeading : messages.auth.loginHeading}
           </h1>
           <p className="mt-1.5 text-sm text-[#64748B]">
-            {isSignup
-              ? 'Track 4-view standing posture assessments and longitudinal progress.'
-              : 'Sign in to review your posture reports and alignment trends.'}
+            {isSignup ? messages.auth.signupSubtitle : messages.auth.loginSubtitle}
           </p>
         </div>
 
@@ -230,14 +233,14 @@ export function AuthForm({
                 htmlFor="auth-name"
                 className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#0F172A]"
               >
-                Full name
+                {messages.auth.fullNameLabel}
               </label>
               <input
                 id="auth-name"
                 name="name"
                 type="text"
                 autoComplete="name"
-                placeholder="Alex Morgan"
+                placeholder={messages.auth.fullNamePlaceholder}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={submitting || socialPending !== null}
@@ -251,14 +254,14 @@ export function AuthForm({
               htmlFor="auth-email"
               className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#0F172A]"
             >
-              Email address
+              {messages.auth.emailLabel}
             </label>
             <input
               id="auth-email"
               name="email"
               type="email"
               autoComplete="email"
-              placeholder="you@example.com"
+              placeholder={messages.auth.emailPlaceholder}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               disabled={submitting || socialPending !== null}
@@ -272,10 +275,10 @@ export function AuthForm({
                 htmlFor="auth-password"
                 className="block text-xs font-semibold uppercase tracking-wide text-[#0F172A]"
               >
-                Password
+                {messages.auth.passwordLabel}
               </label>
               {isSignup ? (
-                <span className="text-[11px] text-[#64748B]">Min. 8 characters</span>
+                <span className="text-[11px] text-[#64748B]">{messages.auth.passwordMinHint}</span>
               ) : null}
             </div>
             <div className="relative">
@@ -284,18 +287,22 @@ export function AuthForm({
                 name="password"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete={isSignup ? 'new-password' : 'current-password'}
-                placeholder={isSignup ? 'At least 8 characters' : 'Enter your password'}
+                placeholder={
+                  isSignup
+                    ? messages.auth.passwordSignupPlaceholder
+                    : messages.auth.passwordLoginPlaceholder
+                }
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={submitting || socialPending !== null}
-                className="block w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-2.5 pl-3.5 pr-10 text-sm text-[#0F172A] placeholder:text-slate-400 transition-colors focus:border-[#0F172A] focus:bg-[#FFFFFF] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/10 disabled:opacity-60"
+                className="block w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-2.5 ps-3.5 pe-10 text-sm text-[#0F172A] placeholder:text-slate-400 transition-colors focus:border-[#0F172A] focus:bg-[#FFFFFF] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/10 disabled:opacity-60"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Hide characters' : 'Reveal characters'}
+                aria-label={showPassword ? messages.auth.hidePassword : messages.auth.showPassword}
                 aria-pressed={showPassword}
-                className="absolute inset-y-0 right-0 flex items-center pr-3 text-[#64748B] hover:text-[#0F172A]"
+                className="absolute inset-y-0 end-0 flex items-center pe-3 text-[#64748B] hover:text-[#0F172A]"
               >
                 {showPassword ? (
                   <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -314,11 +321,11 @@ export function AuthForm({
             <Lock className="h-4 w-4 text-slate-300" aria-hidden="true" />
             {submitting
               ? isSignup
-                ? 'Creating account...'
-                : 'Signing in...'
+                ? messages.auth.creatingAccountButton
+                : messages.auth.signingInButton
               : isSignup
-                ? 'Create account'
-                : 'Sign in'}
+                ? messages.auth.createAccountButton
+                : messages.auth.signInButton}
           </button>
         </form>
 
@@ -327,7 +334,7 @@ export function AuthForm({
             <div className="relative flex items-center">
               <div className="flex-grow border-t border-[#E2E8F0]" />
               <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-[#64748B]">
-                Or continue with
+                {messages.auth.orContinueWith}
               </span>
               <div className="flex-grow border-t border-[#E2E8F0]" />
             </div>
@@ -341,7 +348,9 @@ export function AuthForm({
                   className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2.5 text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <GoogleIcon />
-                  {socialPending === 'google' ? 'Connecting to Google...' : 'Continue with Google'}
+                  {socialPending === 'google'
+                    ? messages.auth.connectingGoogle
+                    : messages.auth.continueWithGoogle}
                 </button>
               ) : null}
 
@@ -353,7 +362,9 @@ export function AuthForm({
                   className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2.5 text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <GitHubIcon />
-                  {socialPending === 'github' ? 'Connecting to GitHub...' : 'Continue with GitHub'}
+                  {socialPending === 'github'
+                    ? messages.auth.connectingGithub
+                    : messages.auth.continueWithGithub}
                 </button>
               ) : null}
             </div>
@@ -363,22 +374,22 @@ export function AuthForm({
         <div className="mt-6 border-t border-[#E2E8F0] pt-5 text-center text-sm text-[#64748B]">
           {isSignup ? (
             <>
-              Already have an account?{' '}
+              {messages.auth.alreadyHaveAccount}{' '}
               <Link
                 href={altHref}
                 className="font-semibold text-[#0F172A] underline decoration-[#10B981] decoration-2 underline-offset-4 hover:text-slate-700"
               >
-                Sign in
+                {messages.auth.signInLink}
               </Link>
             </>
           ) : (
             <>
-              Don&apos;t have an account?{' '}
+              {messages.auth.dontHaveAccount}{' '}
               <Link
                 href={altHref}
                 className="font-semibold text-[#0F172A] underline decoration-[#10B981] decoration-2 underline-offset-4 hover:text-slate-700"
               >
-                Sign up
+                {messages.auth.signUpLink}
               </Link>
             </>
           )}
@@ -386,7 +397,7 @@ export function AuthForm({
       </div>
 
       <p className="mt-5 text-center text-xs text-[#64748B]">
-        Photos are processed locally in your browser with automatic face blur enabled by default.
+        {messages.auth.privacyFooter}
       </p>
     </div>
   );

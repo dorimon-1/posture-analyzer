@@ -1,6 +1,8 @@
 'use client';
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useI18n } from '@/components/i18n/I18nProvider';
+import { getLocalizedViewLabel, interpolate } from '@/lib/i18n/locales';
 import { clamp } from '../../lib/posture/geometry';
 import { OVERLAY_STYLE } from '../../lib/posture/overlays';
 import {
@@ -54,13 +56,6 @@ export const LANDMARK_LABELS: Record<LandmarkIndex, string> = {
   32: 'Right Foot Index',
 };
 
-const VIEW_TITLES: Record<ViewType, string> = {
-  front: 'Front View',
-  back: 'Back View',
-  left_side: 'Left Side View',
-  right_side: 'Right Side View',
-};
-
 export interface LandmarkEditorProps {
   view: ViewType;
   src: string;
@@ -95,6 +90,7 @@ export function LandmarkEditor({
   onResetView,
   className = '',
 }: LandmarkEditorProps) {
+  const { locale, dir, messages } = useI18n();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [draggingIdx, setDraggingIdx] = useState<LandmarkIndex | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<LandmarkIndex | null>(null);
@@ -107,6 +103,13 @@ export function LandmarkEditor({
   const draggableIndices = DRAGGABLE_LANDMARKS_BY_VIEW[view];
   const overrideCount = draggableIndices.filter((idx) => manualOverrides[idx] !== undefined).length;
   const activeIdx = draggingIdx ?? hoveredIdx ?? focusedIdx;
+
+  const viewTitle = getLocalizedViewLabel(view, locale, 'display');
+  const localizedLandmarks = messages.editor.landmarks as Record<string, string>;
+
+  function getLandmarkLabel(idx: LandmarkIndex): string {
+    return localizedLandmarks[String(idx)] ?? LANDMARK_LABELS[idx];
+  }
 
   function getEffectivePoint(idx: LandmarkIndex): { x: number; y: number } {
     const ov = manualOverrides[idx];
@@ -202,13 +205,13 @@ export function LandmarkEditor({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-slate-900">{VIEW_TITLES[view]}</span>
+          <span className="font-semibold text-slate-900">{viewTitle}</span>
           <span className="text-slate-400">·</span>
           <span>
-            {draggableIndices.length} key landmarks
+            {interpolate(messages.editor.keyLandmarksCount, { count: draggableIndices.length })}
             {overrideCount > 0 ? (
-              <span className="ml-1.5 inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                {overrideCount} adjusted
+              <span className="ms-1.5 inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                {interpolate(messages.common.adjustedCount, { count: overrideCount })}
               </span>
             ) : null}
           </span>
@@ -218,20 +221,21 @@ export function LandmarkEditor({
           onClick={onResetView}
           className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         >
-          Reset landmarks
+          {messages.editor.resetLandmarks}
         </button>
       </div>
 
-      {/* Interactive photo stage */}
+      {/* Interactive photo stage — explicitly dir="ltr" so normalized [0,1] coords & pointer math never flip in RTL */}
       <div
         ref={stageRef}
+        dir="ltr"
         data-testid="landmark-editor-stage"
         className="relative w-full select-none overflow-hidden rounded-xl border border-slate-200 bg-slate-900/5"
         style={{ aspectRatio: `${safeWidth} / ${safeHeight}` }}
       >
         <AnnotatedPhoto
           src={src}
-          alt={`${VIEW_TITLES[view]} landmark editor`}
+          alt={interpolate(messages.editor.editorAlt, { view: viewTitle })}
           imageWidth={safeWidth}
           imageHeight={safeHeight}
           overlays={overlays}
@@ -301,6 +305,7 @@ export function LandmarkEditor({
           <div
             role="status"
             aria-live="polite"
+            dir={dir}
             className="pointer-events-none absolute left-2.5 top-2.5 z-20 flex items-center gap-2 rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-white shadow-md backdrop-blur-xs"
           >
             <span
@@ -310,8 +315,8 @@ export function LandmarkEditor({
                   manualOverrides[activeIdx] !== undefined ? '#10B981' : OVERLAY_STYLE.dotFill,
               }}
             />
-            <span>{LANDMARK_LABELS[activeIdx]}</span>
-            <span className="font-mono text-[11px] text-slate-300">
+            <span>{getLandmarkLabel(activeIdx)}</span>
+            <span dir="ltr" className="font-mono text-[11px] text-slate-300">
               {(activePoint.x * 100).toFixed(1)}%, {(activePoint.y * 100).toFixed(1)}%
             </span>
           </div>
@@ -322,7 +327,7 @@ export function LandmarkEditor({
           const pt = getEffectivePoint(idx);
           const isOverridden = manualOverrides[idx] !== undefined;
           const isActive = activeIdx === idx;
-          const label = LANDMARK_LABELS[idx];
+          const label = getLandmarkLabel(idx);
 
           return (
             <button
@@ -333,7 +338,11 @@ export function LandmarkEditor({
               aria-valuemin={Math.round(LANDMARK_MIN_BOUND * 100)}
               aria-valuemax={Math.round(LANDMARK_MAX_BOUND * 100)}
               aria-valuenow={Math.round(pt.x * 100)}
-              aria-valuetext={`${label}: ${(pt.x * 100).toFixed(1)}% X, ${(pt.y * 100).toFixed(1)}% Y`}
+              aria-valuetext={interpolate(messages.editor.ariaValueText, {
+                label,
+                x: (pt.x * 100).toFixed(1),
+                y: (pt.y * 100).toFixed(1),
+              })}
               data-landmark-index={idx}
               onPointerEnter={() => setHoveredIdx(idx)}
               onPointerLeave={() => {
@@ -373,7 +382,7 @@ export function LandmarkEditor({
       </div>
 
       <p className="text-[11px] text-slate-500">
-        Drag any landmark dot or select a dot and press arrow keys (hold Shift for larger steps) to fine-tune joint positions.
+        {messages.editor.helpText}
       </p>
     </div>
   );

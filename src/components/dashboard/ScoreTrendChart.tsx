@@ -4,7 +4,9 @@ import { useId, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Activity, Minus, TrendingDown, TrendingUp } from 'lucide-react';
 import type { TrendPoint } from '@/lib/api/assessment-schemas';
+import { formatLocalizedDate, interpolate } from '@/lib/i18n/locales';
 import { getScoreBand } from '@/lib/posture/thresholds';
+import { useI18n } from '@/components/i18n/I18nProvider';
 
 export interface ScoreTrendChartProps {
   points: TrendPoint[];
@@ -47,28 +49,6 @@ const Y_GRIDLINES = [
 function clampScore(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, value));
-}
-
-function formatShortDate(iso: string, includeYear: boolean): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(includeYear ? { year: '2-digit' } : {}),
-    timeZone: 'UTC',
-  }).format(date);
-}
-
-function formatFullDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
 }
 
 function yForScore(score: number): number {
@@ -143,6 +123,7 @@ function buildSmoothLinePath(coords: Array<{ cx: number; cy: number }>): string 
 
 export function ScoreTrendChart({ points, onSelectAssessment }: ScoreTrendChartProps) {
   const router = useRouter();
+  const { locale, messages } = useI18n();
   const gradientId = useId().replace(/:/g, '');
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
@@ -179,11 +160,16 @@ export function ScoreTrendChart({ points, onSelectAssessment }: ScoreTrendChartP
         cy,
         score,
         band: getScoreBand(score),
-        shortDate: formatShortDate(point.takenAt, includeYear),
-        fullDate: formatFullDate(point.takenAt),
+        shortDate: formatLocalizedDate(point.takenAt, locale, {
+          month: 'short',
+          day: 'numeric',
+          ...(includeYear ? { year: '2-digit' } : {}),
+          timeZone: 'UTC',
+        }),
+        fullDate: formatLocalizedDate(point.takenAt, locale),
       };
     });
-  }, [sortedPoints, includeYear]);
+  }, [sortedPoints, includeYear, locale]);
 
   const linePath = useMemo(() => buildSmoothLinePath(plotted), [plotted]);
 
@@ -218,16 +204,16 @@ export function ScoreTrendChart({ points, onSelectAssessment }: ScoreTrendChartP
 
   return (
     <section
-      aria-label="Posture score trend"
+      aria-label={messages.dashboard.trend.sectionAria}
       className="flex h-full flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 shadow-xs"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-            Longitudinal Progress
+            {messages.dashboard.trend.eyebrow}
           </p>
           <h2 className="mt-1 text-lg font-semibold tracking-tight text-[#0F172A]">
-            Posture Score Trend
+            {messages.dashboard.trend.title}
           </h2>
         </div>
 
@@ -249,13 +235,14 @@ export function ScoreTrendChart({ points, onSelectAssessment }: ScoreTrendChartP
               <Minus className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>
-              {trendDelta > 0 ? '+' : ''}
-              {trendDelta.toFixed(1)} pts overall
+              {interpolate(messages.dashboard.trend.ptsOverall, {
+                delta: `${trendDelta > 0 ? '+' : ''}${trendDelta.toFixed(1)}`,
+              })}
             </span>
           </div>
         ) : plotted.length === 1 ? (
           <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-[#64748B]">
-            Baseline recorded
+            {messages.dashboard.trend.baselineRecorded}
           </span>
         ) : null}
       </div>
@@ -265,18 +252,24 @@ export function ScoreTrendChart({ points, onSelectAssessment }: ScoreTrendChartP
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[#64748B] shadow-xs ring-1 ring-[#E2E8F0]">
             <Activity className="h-5 w-5" aria-hidden="true" />
           </div>
-          <p className="mt-3 text-sm font-semibold text-[#0F172A]">No assessments yet</p>
+          <p className="mt-3 text-sm font-semibold text-[#0F172A]">
+            {messages.dashboard.trend.emptyTitle}
+          </p>
           <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#64748B]">
-            Complete your first 4-photo posture assessment to plot your alignment score over time.
+            {messages.dashboard.trend.emptyBody}
           </p>
         </div>
       ) : (
         <div className="mt-4 flex flex-1 flex-col justify-between">
-          <div className="relative">
+          <div className="relative" dir="ltr">
             <svg
               viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
               role="img"
-              aria-label={`Posture score trend chart across ${plotted.length} assessment${plotted.length === 1 ? '' : 's'}`}
+              aria-label={
+                plotted.length === 1
+                  ? messages.dashboard.trend.chartAriaSingular
+                  : interpolate(messages.dashboard.trend.chartAriaPlural, { count: plotted.length })
+              }
               className="h-auto w-full overflow-visible select-none"
             >
               <defs>
@@ -396,7 +389,16 @@ export function ScoreTrendChart({ points, onSelectAssessment }: ScoreTrendChartP
                       strokeWidth={isActive ? 3 : 2.25}
                       role="button"
                       tabIndex={0}
-                      aria-label={`${item.point.label || 'Untitled Assessment'} on ${item.fullDate}: ${item.score.toFixed(1)}%, ${item.point.deviationsCount} deviation${item.point.deviationsCount === 1 ? '' : 's'}`}
+                      aria-label={interpolate(messages.dashboard.trend.pointAria, {
+                        label: item.point.label || messages.common.untitledAssessment,
+                        date: item.fullDate,
+                        score: item.score.toFixed(1),
+                        count: item.point.deviationsCount,
+                        deviationWord:
+                          item.point.deviationsCount === 1
+                            ? messages.common.deviationSingular
+                            : messages.common.deviationPlural,
+                      })}
                       className="cursor-pointer outline-none transition-all focus-visible:stroke-[#0F172A]"
                       onMouseEnter={() => setActiveIndex(idx)}
                       onMouseLeave={() => setActiveIndex(null)}
@@ -424,40 +426,43 @@ export function ScoreTrendChart({ points, onSelectAssessment }: ScoreTrendChartP
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#0F172A]"
               >
                 <span className="font-semibold">
-                  {activePoint.point.label || 'Untitled Assessment'}
+                  {activePoint.point.label || messages.common.untitledAssessment}
                 </span>
                 <span className="text-[#64748B]">{activePoint.fullDate}</span>
                 <span
+                  dir="ltr"
                   className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${BAND_COLORS[activePoint.band].badge}`}
                 >
                   {activePoint.score.toFixed(1)}%
                 </span>
                 <span className="tabular-nums text-[#64748B]">
                   {activePoint.point.deviationsCount}{' '}
-                  {activePoint.point.deviationsCount === 1 ? 'deviation' : 'deviations'}
+                  {activePoint.point.deviationsCount === 1
+                    ? messages.common.deviationSingular
+                    : messages.common.deviationPlural}
                 </span>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#64748B]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[#10B981]" aria-hidden="true" />
-                  Optimal ≥85%
+                  {messages.dashboard.trend.legendOptimal}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[#D98A16]" aria-hidden="true" />
-                  Moderate 65–84%
+                  {messages.dashboard.trend.legendModerate}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[#EF4444]" aria-hidden="true" />
-                  Needs Attention &lt;65%
+                  {messages.dashboard.trend.legendAttention}
                 </span>
               </div>
             )}
 
             <span className="text-[11px] text-[#64748B]">
               {plotted.length === 1
-                ? 'Add another assessment to view your trend line'
-                : 'Click any point to open report'}
+                ? messages.dashboard.trend.hintSingle
+                : messages.dashboard.trend.hintMulti}
             </span>
           </div>
         </div>

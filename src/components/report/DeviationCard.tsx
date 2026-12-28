@@ -1,8 +1,19 @@
+'use client';
+
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { useI18n } from '@/components/i18n/I18nProvider';
 import { AnnotatedPhoto } from '@/components/posture/AnnotatedPhoto';
 import { IdealPostureSvg } from '@/components/posture/IdealPostureSvg';
 import type { AssessmentViewDto } from '@/lib/api/assessment-schemas';
-import { getEducationalCopy } from '@/lib/posture/educational-copy';
+import {
+  getLocalizedDeviationTitle,
+  getLocalizedEducationalCopy,
+  getLocalizedFindingText,
+  getLocalizedSeverityLabel,
+  getLocalizedViewLabel,
+  interpolate,
+  type Messages,
+} from '@/lib/i18n/locales';
 import type { DeviationResult, Severity, ViewType } from '@/lib/posture/types';
 
 export interface DeviationCardProps {
@@ -44,15 +55,21 @@ export function formatSignedDeg(deg: number): string {
 
 function formatSecondaryMetrics(
   metrics: Record<string, number> | null,
+  messages: Messages,
 ): string | null {
   if (!metrics) return null;
   const entries = Object.entries(metrics).filter(([, val]) => Number.isFinite(val));
   if (entries.length === 0) return null;
   if ('varusL' in metrics && 'varusR' in metrics) {
-    return `Left knee: ${formatSignedDeg(metrics.varusL)} · Right knee: ${formatSignedDeg(metrics.varusR)}`;
+    return interpolate(messages.report.deviationCard.kneeSecondary, {
+      left: formatSignedDeg(metrics.varusL),
+      right: formatSignedDeg(metrics.varusR),
+    });
   }
   if ('ankleStaggerPct' in metrics) {
-    return `Ankle stagger: ${metrics.ankleStaggerPct.toFixed(1)}% of leg length`;
+    return interpolate(messages.report.deviationCard.ankleStaggerSecondary, {
+      pct: metrics.ankleStaggerPct.toFixed(1),
+    });
   }
   return entries
     .map(([key, val]) => `${key}: ${val.toFixed(1)}`)
@@ -65,9 +82,30 @@ export function DeviationCard({
   view,
   showEducationalCopy,
 }: DeviationCardProps) {
-  const educational = getEducationalCopy(deviation.id, deviation.direction);
-  const secondarySummary = formatSecondaryMetrics(deviation.secondaryMetrics);
-  const severityLabel = SEVERITY_LABELS[deviation.severity];
+  const { locale, messages } = useI18n();
+  const localizedTitle = getLocalizedDeviationTitle(
+    deviation.id,
+    deviation.direction,
+    locale,
+  );
+  const localizedFinding = getLocalizedFindingText(
+    deviation.id,
+    deviation.direction,
+    locale,
+    deviation.findingText,
+  );
+  const educational = getLocalizedEducationalCopy(
+    deviation.id,
+    deviation.direction,
+    locale,
+  );
+  const viewDisplayLabel = getLocalizedViewLabel(
+    deviation.primaryView,
+    locale,
+    'display',
+  );
+  const secondarySummary = formatSecondaryMetrics(deviation.secondaryMetrics, messages);
+  const severityLabel = getLocalizedSeverityLabel(deviation.severity, locale);
   const severityClass = SEVERITY_BADGE_CLASSES[deviation.severity];
   const signedMetric = formatSignedDeg(deviation.metricDeg);
 
@@ -82,14 +120,14 @@ export function DeviationCard({
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-lg font-semibold tracking-tight text-[#0F172A]">
-              {index}. {deviation.title}
+              {index}. {localizedTitle}
             </h2>
             <span className="inline-flex items-center rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#64748B]">
-              {VIEW_DISPLAY_LABELS[deviation.primaryView]}
+              {viewDisplayLabel}
             </span>
             {deviation.usedManualOverrides ? (
               <span className="inline-flex items-center rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                Manually adjusted
+                {messages.report.deviationCard.manuallyAdjusted}
               </span>
             ) : null}
           </div>
@@ -105,7 +143,9 @@ export function DeviationCard({
           >
             <span>{severityLabel}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono">{signedMetric}</span>
+            <span dir="ltr" className="font-mono">
+              {signedMetric}
+            </span>
           </span>
         </div>
       </div>
@@ -119,7 +159,7 @@ export function DeviationCard({
           ) : (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#16A34A]" aria-hidden="true" />
           )}
-          <p className="font-medium">{deviation.findingText}</p>
+          <p className="font-medium">{localizedFinding}</p>
         </div>
 
         {/* Per-deviation measurement warnings */}
@@ -138,10 +178,10 @@ export function DeviationCard({
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-              <span>Ideal Alignment</span>
+              <span>{messages.report.deviationCard.idealAlignment}</span>
               <span className="inline-flex items-center gap-1.5 font-normal normal-case text-[#10B981]">
                 <span className="h-2 w-2 rounded-full bg-[#10B981]" aria-hidden="true" />
-                Reference plumb &amp; level
+                {messages.report.deviationCard.referencePlumbLevel}
               </span>
             </div>
             <IdealPostureSvg
@@ -153,16 +193,23 @@ export function DeviationCard({
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-              <span>Your Posture ({VIEW_DISPLAY_LABELS[deviation.primaryView]})</span>
+              <span>
+                {interpolate(messages.report.deviationCard.yourPostureView, {
+                  view: viewDisplayLabel,
+                })}
+              </span>
               <span className="inline-flex items-center gap-1.5 font-normal normal-case text-[#64748B]">
                 <span className="h-2 w-2 rounded-full bg-[#EF4444]" aria-hidden="true" />
-                Measured overlay
+                {messages.report.deviationCard.measuredOverlay}
               </span>
             </div>
             <div className="flex h-[340px] items-center justify-center overflow-hidden rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-2 sm:h-[380px]">
               <AnnotatedPhoto
                 src={view.photoUrl}
-                alt={`${deviation.title} — ${VIEW_DISPLAY_LABELS[deviation.primaryView]} annotated posture photo`}
+                alt={interpolate(messages.report.deviationCard.annotatedPhotoAlt, {
+                  title: localizedTitle,
+                  view: viewDisplayLabel,
+                })}
                 imageWidth={view.imageWidth}
                 imageHeight={view.imageHeight}
                 overlays={deviation.overlays}
@@ -180,7 +227,7 @@ export function DeviationCard({
           >
             <section className="space-y-2.5">
               <h3 className="text-sm font-semibold text-[#0F172A]">
-                How does it affect you?
+                {messages.report.deviationCard.howDoesItAffectYou}
               </h3>
               <ul className="space-y-2 text-sm leading-relaxed text-[#475569]">
                 {educational.effects.map((item, idx) => (
@@ -197,7 +244,7 @@ export function DeviationCard({
 
             <section className="space-y-2.5">
               <h3 className="text-sm font-semibold text-[#0F172A]">
-                Why did it happen?
+                {messages.report.deviationCard.whyDidItHappen}
               </h3>
               <ul className="space-y-2 text-sm leading-relaxed text-[#475569]">
                 {educational.causes.map((item, idx) => (

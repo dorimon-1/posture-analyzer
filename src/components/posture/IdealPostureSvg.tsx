@@ -1,3 +1,10 @@
+'use client';
+
+import { useI18n } from '@/components/i18n/I18nProvider';
+import {
+  getLocalizedDeviationTitle,
+  getLocalizedViewLabel,
+} from '@/lib/i18n/locales';
 import type { DeviationId, ViewType } from '../../lib/posture/types';
 import {
   getIdealDiagramSpec,
@@ -10,13 +17,6 @@ export interface IdealPostureSvgProps {
   className?: string;
   label?: string;
 }
-
-const VIEW_LABELS: Record<ViewType, string> = {
-  front: 'front view',
-  back: 'back view',
-  left_side: 'left side view',
-  right_side: 'right side view',
-};
 
 function renderPrimitive(prim: SvgPrimitive, key: string) {
   switch (prim.kind) {
@@ -71,12 +71,16 @@ export function IdealPostureSvg({
   className = '',
   label,
 }: IdealPostureSvgProps) {
+  const { locale, messages } = useI18n();
   const spec = getIdealDiagramSpec(deviationId, primaryView);
+  const localizedTitle = getLocalizedDeviationTitle(deviationId, 'neutral', locale);
+  const localizedView = getLocalizedViewLabel(primaryView, locale, 'display');
   const ariaLabel =
-    label ?? `Ideal posture alignment diagram (${deviationId.replaceAll('_', ' ')}, ${VIEW_LABELS[primaryView]})`;
+    label ?? `${messages.report.deviationCard.idealAlignment} (${localizedTitle}, ${localizedView})`;
 
   return (
     <div
+      dir="ltr"
       className={`relative flex items-center justify-center overflow-hidden rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3 ${className}`.trim()}
     >
       <svg

@@ -476,5 +476,92 @@ describe('CompareClient', () => {
     );
     await waitFor(() => expect(getByText('Week 8 Check-in')).toBeTruthy());
   });
+
+  it('renders Hebrew report deviation titles, findings, educational copy, and disclaimer under I18nProvider(he)', async () => {
+    const { I18nProvider } = await import('../../i18n/I18nProvider');
+    const { he } = await import('../../../lib/i18n/he');
+    const detail = makeDetail('he-a1', {
+      mode: 'all10',
+      forwardHeadDeg: 16,
+    });
+
+    const { getByText, getAllByText, getByTestId } = render(
+      <I18nProvider initialLocale="he">
+        <AssessmentReportClient initialAssessment={detail} />
+      </I18nProvider>,
+    );
+
+    // Cover summary & action labels in Hebrew
+    expect(getByText(he.report.scoreHeroLabel)).toBeTruthy();
+    expect(getByText(`10 ${he.common.deviationFoundPlural}`)).toBeTruthy();
+    expect(getByText(he.report.editLandmarks)).toBeTruthy();
+    expect(getByText(he.common.exportPdf)).toBeTruthy();
+
+    // Localized Hebrew deviation titles, finding sentences, panel headers, and educational copy
+    const fhpCard = getByTestId('deviation-card-forward_head');
+    expect(
+      within(fhpCard).getByRole('heading', {
+        level: 2,
+        name: new RegExp(`6\\.\\s*${he.posture.deviationTitles.forward_head}`),
+      }),
+    ).toBeTruthy();
+    expect(within(fhpCard).getByText(he.posture.findings['forward_head:forward'])).toBeTruthy();
+    expect(within(fhpCard).getByText(he.report.deviationCard.idealAlignment)).toBeTruthy();
+    expect(within(fhpCard).getByText(he.report.deviationCard.howDoesItAffectYou)).toBeTruthy();
+    expect(within(fhpCard).getByText(he.report.deviationCard.whyDidItHappen)).toBeTruthy();
+    expect(within(fhpCard).getByText(he.posture.educationalCopy.forward_head.effects[0])).toBeTruthy();
+    expect(within(fhpCard).getByText(he.posture.educationalCopy.forward_head.causes[0])).toBeTruthy();
+
+    // AnnotatedPhoto inside DeviationCard stays dir="ltr"
+    expect(fhpCard.querySelector('div[dir="ltr"]')).not.toBeNull();
+
+    // Verbatim Hebrew non-diagnostic disclaimer
+    expect(getAllByText(he.posture.disclaimer).length).toBeGreaterThan(0);
+  });
+
+  it('renders Hebrew CompareClient KPIs, 10-row table, visual comparison, and disclaimer under I18nProvider(he)', async () => {
+    const { I18nProvider } = await import('../../i18n/I18nProvider');
+    const { he } = await import('../../../lib/i18n/he');
+    const base = makeDetail('he-c1', {
+      mode: 'all10',
+      forwardHeadDeg: 19,
+      label: 'בדיקת בסיס',
+      takenAt: '2026-12-01T10:00:00.000Z',
+    });
+    const next = makeDetail('he-c2', {
+      mode: 'all10',
+      forwardHeadDeg: 9,
+      label: 'בדיקת מעקב',
+      takenAt: '2026-12-27T10:00:00.000Z',
+    });
+    const cmp = compareAssessments(base, next);
+
+    const { getByText, getAllByText, getByTestId } = render(
+      <I18nProvider initialLocale="he">
+        <CompareClient
+          summaries={[makeSummary(next), makeSummary(base)]}
+          initialBaseline={base}
+          initialFollowUp={next}
+          initialComparison={cmp}
+        />
+      </I18nProvider>,
+    );
+
+    expect(getByText(he.compare.title)).toBeTruthy();
+    expect(getByText(he.compare.overallScore)).toBeTruthy();
+    expect(getByText(he.compare.deviationsFound)).toBeTruthy();
+    expect(getByText(he.compare.biggestImprovement)).toBeTruthy();
+    expect(getAllByText(he.compare.status.improved).length).toBeGreaterThan(0);
+
+    const table = getByTestId('deviation-changes-table');
+    expect(within(table).getByText(he.posture.deviationTitles.shoulder_imbalance)).toBeTruthy();
+    expect(within(table).getByText(he.posture.deviationTitles.forward_head)).toBeTruthy();
+
+    const visualCard = getByTestId('visual-comparison-card');
+    expect(within(visualCard).getByText(he.compare.visualComparison)).toBeTruthy();
+    expect(within(visualCard).getByText(he.compare.baselineFinding)).toBeTruthy();
+    expect(within(visualCard).getByText(he.compare.currentFinding)).toBeTruthy();
+    expect(getByText(he.posture.disclaimer)).toBeTruthy();
+  });
 });
 

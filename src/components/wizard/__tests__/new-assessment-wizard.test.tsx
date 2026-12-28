@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { I18nProvider } from '../../i18n/I18nProvider';
+import { he } from '../../../lib/i18n/he';
 import { NewAssessmentWizard } from '../NewAssessmentWizard';
 import { makeSyntheticView } from '../../../lib/posture/__tests__/fixtures';
 import { deriveFaceBlurBox } from '../../../lib/posture/face-blur';
@@ -506,5 +508,38 @@ describe('NewAssessmentWizard', () => {
 
     const postBody = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
     expect(postBody.faceBlurApplied).toBe(false);
+  });
+
+  it('renders wizard, checklist, and photo slots in Hebrew while preserving dir="ltr" on the image preview container', async () => {
+    const frontPose = makeSyntheticView('front');
+    detectPoseOnCanvas.mockResolvedValueOnce({
+      poseCount: 1,
+      landmarks: frontPose.autoLandmarks,
+      worldLandmarks: frontPose.worldLandmarks,
+      delegateUsed: 'CPU',
+      modelVariantUsed: 'heavy',
+    });
+
+    const { getByRole, getByText, getByTestId, findByTestId } = render(
+      <I18nProvider initialLocale="he">
+        <NewAssessmentWizard userId="u-he" />
+      </I18nProvider>,
+    );
+
+    expect(getByRole('heading', { name: he.wizard.title })).toBeTruthy();
+    expect(getByRole('heading', { name: he.checklist.title })).toBeTruthy();
+    expect(getByText(he.checklist.tips.clothing.title)).toBeTruthy();
+    expect(getByRole('button', { name: he.wizard.reviewLandmarks })).toBeTruthy();
+
+    const frontCard = getByTestId('photo-slot-front');
+    expect(within(frontCard).getByText(he.posture.views.short.front)).toBeTruthy();
+
+    const fileInput = frontCard.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['img'], 'front.jpg', { type: 'image/jpeg' })] },
+    });
+
+    const blurOverlay = await findByTestId('face-blur-preview-front');
+    expect(blurOverlay.parentElement?.getAttribute('dir')).toBe('ltr');
   });
 });

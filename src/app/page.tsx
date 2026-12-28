@@ -11,6 +11,13 @@ import {
 } from 'lucide-react';
 import { getDb } from '@/db';
 import { createAssessmentsService } from '@/lib/api/assessments-service';
+import {
+  formatLocalizedDate,
+  getLocalizedScoreBandLabel,
+  getMessages,
+  interpolate,
+} from '@/lib/i18n/locales';
+import { getServerLocale } from '@/lib/i18n/server';
 import { getScoreBand } from '@/lib/posture/thresholds';
 import { getServerSession } from '@/lib/session';
 import { getBlobStorage } from '@/lib/storage/blob-storage';
@@ -28,38 +35,27 @@ const HERO_BAND_STYLES = {
     scoreText: 'text-[#10B981]',
     ringBg: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
     dot: 'bg-[#10B981]',
-    label: 'Optimal Alignment',
   },
   amber: {
     scoreText: 'text-[#D98A16]',
     ringBg: 'bg-amber-50 text-amber-800 ring-amber-200',
     dot: 'bg-[#D98A16]',
-    label: 'Moderate Alignment',
   },
   red: {
     scoreText: 'text-[#EF4444]',
     ringBg: 'bg-red-50 text-red-700 ring-red-200',
     dot: 'bg-[#EF4444]',
-    label: 'Needs Attention',
   },
 } as const;
-
-function formatHeroDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
-}
 
 export default async function DashboardPage() {
   const session = await getServerSession();
   if (!session) {
     redirect('/login');
   }
+
+  const locale = await getServerLocale();
+  const messages = getMessages(locale);
 
   const service = createAssessmentsService(getDb(), getBlobStorage());
   const { items, total, trend } = await service.listForUser(session.id, {
@@ -80,7 +76,9 @@ export default async function DashboardPage() {
       ? Math.round((latestPoint.overallScore - previousPoint.overallScore) * 10) / 10
       : null;
 
-  const heroBand = latest ? HERO_BAND_STYLES[getScoreBand(latest.overallScore)] : null;
+  const heroBandKey = latest ? getScoreBand(latest.overallScore) : null;
+  const heroBand = heroBandKey ? HERO_BAND_STYLES[heroBandKey] : null;
+  const heroBandLabel = heroBandKey ? getLocalizedScoreBandLabel(heroBandKey, locale) : null;
   const firstName = session.name?.trim().split(/\s+/)[0] || '';
 
   return (
@@ -92,16 +90,16 @@ export default async function DashboardPage() {
         <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
-              {firstName ? `${firstName}'s Posture Dashboard` : 'Posture Dashboard'}
+              {firstName
+                ? interpolate(messages.dashboard.headingWithName, { name: firstName })
+                : messages.dashboard.heading}
             </h1>
-            <p className="mt-1 text-sm text-[#64748B]">
-              Deterministic 4-view standing biomechanics and longitudinal alignment history.
-            </p>
+            <p className="mt-1 text-sm text-[#64748B]">{messages.dashboard.subtitle}</p>
           </div>
 
           <div className="inline-flex items-center gap-2 self-start rounded-full border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#64748B] sm:self-auto">
             <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
-            <span>Private on-device landmarking</span>
+            <span>{messages.dashboard.privacyBadge}</span>
           </div>
         </div>
 
@@ -109,15 +107,15 @@ export default async function DashboardPage() {
         <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Card: Latest Posture Score */}
           <section
-            aria-label="Latest posture score"
+            aria-label={messages.dashboard.latestScoreSection}
             className="flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 shadow-xs lg:col-span-5"
           >
-            {latest && heroBand ? (
+            {latest && heroBand && heroBandLabel ? (
               <>
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-                      Latest Posture Score
+                      {messages.dashboard.latestScoreLabel}
                     </p>
                     <span
                       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${heroBand.ringBg}`}
@@ -126,12 +124,13 @@ export default async function DashboardPage() {
                         aria-hidden="true"
                         className={`h-1.5 w-1.5 rounded-full ${heroBand.dot}`}
                       />
-                      {heroBand.label}
+                      {heroBandLabel}
                     </span>
                   </div>
 
                   <div className="mt-5 flex items-baseline gap-3">
                     <span
+                      dir="ltr"
                       className={`text-5xl font-bold tracking-tight tabular-nums ${heroBand.scoreText}`}
                     >
                       {latest.overallScore.toFixed(1)}%
@@ -152,8 +151,9 @@ export default async function DashboardPage() {
                         ) : deltaFromPrevious < 0 ? (
                           <TrendingDown className="h-3 w-3" aria-hidden="true" />
                         ) : null}
-                        {deltaFromPrevious > 0 ? '+' : ''}
-                        {deltaFromPrevious.toFixed(1)}% vs prev
+                        {interpolate(messages.dashboard.vsPrev, {
+                          delta: `${deltaFromPrevious > 0 ? '+' : ''}${deltaFromPrevious.toFixed(1)}`,
+                        })}
                       </span>
                     ) : null}
                   </div>
@@ -161,24 +161,26 @@ export default async function DashboardPage() {
                   <div className="mt-4 flex flex-wrap items-center gap-2.5">
                     <span className="inline-flex items-center rounded-full bg-[#F8FAFC] px-3 py-1 text-xs font-semibold tabular-nums text-[#0F172A] ring-1 ring-inset ring-[#E2E8F0]">
                       {latest.deviationsCount}{' '}
-                      {latest.deviationsCount === 1 ? 'deviation found' : 'deviations found'}
+                      {latest.deviationsCount === 1
+                        ? messages.common.deviationFoundSingular
+                        : messages.common.deviationFoundPlural}
                     </span>
 
                     <span className="inline-flex items-center gap-1.5 text-xs text-[#64748B]">
                       <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                      {formatHeroDate(latest.takenAt)}
+                      {formatLocalizedDate(latest.takenAt, locale)}
                     </span>
                   </div>
 
                   <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5">
                     <p className="truncate text-sm font-semibold text-[#0F172A]">
-                      {latest.label?.trim() || 'Untitled Assessment'}
+                      {latest.label?.trim() || messages.common.untitledAssessment}
                     </p>
                     {latest.notes ? (
                       <p className="mt-0.5 line-clamp-2 text-xs text-[#64748B]">{latest.notes}</p>
                     ) : (
                       <p className="mt-0.5 text-xs text-[#64748B]">
-                        4-view standing scan recorded in your private history.
+                        {messages.dashboard.defaultScanNote}
                       </p>
                     )}
                   </div>
@@ -191,27 +193,27 @@ export default async function DashboardPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-sm font-semibold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800"
                   >
                     <FileText className="h-4 w-4" aria-hidden="true" />
-                    View Report
+                    {messages.dashboard.viewReport}
                   </Link>
 
-                  <ExportPdfButton assessmentId={latest.id} label="Export PDF" />
+                  <ExportPdfButton assessmentId={latest.id} label={messages.common.exportPdf} />
 
                   {comparePreviousHref ? (
                     <Link
                       href={comparePreviousHref}
-                      aria-label="Compare with previous"
+                      aria-label={messages.dashboard.compareWithPrevious}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2 text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC]"
                     >
                       <GitCompareArrows className="h-4 w-4 text-[#10B981]" aria-hidden="true" />
-                      Compare
+                      {messages.common.compare}
                     </Link>
                   ) : (
                     <span
-                      title="Complete at least 2 assessments to compare"
+                      title={messages.dashboard.compareDisabledTooltip}
                       className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-sm font-medium text-[#94A3B8]"
                     >
                       <GitCompareArrows className="h-4 w-4" aria-hidden="true" />
-                      Compare
+                      {messages.common.compare}
                     </span>
                   )}
                 </div>
@@ -220,17 +222,16 @@ export default async function DashboardPage() {
               <div className="flex flex-1 flex-col justify-between">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-                    Latest Posture Score
+                    {messages.dashboard.latestScoreLabel}
                   </p>
                   <p className="mt-4 text-4xl font-bold tracking-tight text-[#CBD5E1] tabular-nums">
-                    —
+                    {messages.common.notAvailable}
                   </p>
                   <h2 className="mt-3 text-base font-semibold text-[#0F172A]">
-                    Start your baseline assessment
+                    {messages.dashboard.emptyHeroTitle}
                   </h2>
                   <p className="mt-1.5 text-sm leading-relaxed text-[#64748B]">
-                    Capture 4 standing views (front, left side, right side, and back) to measure 10
-                    postural alignment checks with automatic on-device face blur.
+                    {messages.dashboard.emptyHeroBody}
                   </p>
                 </div>
 
@@ -239,8 +240,8 @@ export default async function DashboardPage() {
                     href="/assessments/new"
                     className="inline-flex items-center gap-2 rounded-lg bg-[#0F172A] px-4 py-2.5 text-sm font-semibold text-[#FFFFFF] shadow-xs transition-colors hover:bg-slate-800"
                   >
-                    + New Assessment
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    {messages.common.newAssessmentPlus}
+                    <ArrowRight className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
                   </Link>
                 </div>
               </div>
@@ -258,7 +259,7 @@ export default async function DashboardPage() {
 
         {/* Non-Diagnostic Disclaimer */}
         <footer className="mt-8 border-t border-[#E2E8F0] pt-5 text-center text-xs text-[#64748B]">
-          This report describes what the camera measured. It is not a medical diagnosis.
+          {messages.posture.disclaimer}
         </footer>
       </main>
     </div>

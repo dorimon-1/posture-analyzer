@@ -44,6 +44,7 @@ export function AnnotatedPhoto({
 
   return (
     <div
+      dir="ltr"
       className={`relative overflow-hidden rounded-xl bg-slate-900/5 ${className}`.trim()}
       style={{ aspectRatio: `${safeWidth} / ${safeHeight}` }}
     >
