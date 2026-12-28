@@ -26,9 +26,11 @@ import {
   interpolate,
 } from '../../lib/i18n/locales';
 import { LandmarkEditor } from '../posture/LandmarkEditor';
+import { cropCanvasToBody } from '../../lib/cv/body-crop-canvas';
 import { normalizeImageToCanvas, renderBlurredJpeg } from '../../lib/cv/image-preprocess';
 import { detectPoseOnCanvas } from '../../lib/cv/pose-detector';
 import { analyzePosture } from '../../lib/posture/analyze';
+import { computeBodyCropRect, remapLandmarksToCrop } from '../../lib/posture/body-crop';
 import { deriveFaceBlurBox } from '../../lib/posture/face-blur';
 import { getScoreBand } from '../../lib/posture/thresholds';
 import {
@@ -396,15 +398,7 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
         return;
       }
 
-      const aspect = processed.width / Math.max(processed.height, 1);
-      const faceBlurBox: BlurBox | null = deriveFaceBlurBox(
-        view,
-        detection.landmarks,
-        aspect,
-        frontBlurStyleRef.current,
-      );
-
-      const record: ViewPoseRecord = {
+      const rawRecord: ViewPoseRecord = {
         view,
         imageWidth: processed.width,
         imageHeight: processed.height,
@@ -412,14 +406,81 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
         autoLandmarks: detection.landmarks,
         worldLandmarks: detection.worldLandmarks,
         manualOverrides: {},
-        faceBlurBox,
+        faceBlurBox: null,
       };
-      const validation = validateViewPose(record, detection.poseCount);
+      const rawValidation = validateViewPose(rawRecord, detection.poseCount);
+
+      // 3. Auto-crop tightly onto the user's body when a single full body is in frame
+      let workingCanvas = processed.canvas;
+      let workingWidth = processed.width;
+      let workingHeight = processed.height;
+      let workingLandmarks = detection.landmarks;
+
+      const hasFrameBlockingError = rawValidation.blockingErrors.some(
+        (e) =>
+          e.code === 'out_of_frame' ||
+          e.code === 'head_cropped' ||
+          e.code === 'feet_cropped' ||
+          e.code === 'no_pose_detected' ||
+          e.code === 'multiple_poses',
+      );
+      let didCrop = false;
+
+      if (
+        detection.poseCount === 1 &&
+        detection.landmarks.length >= 33 &&
+        !hasFrameBlockingError
+      ) {
+        const cropRect = computeBodyCropRect(
+          detection.landmarks,
+          processed.width,
+          processed.height,
+        );
+        if (cropRect) {
+          const cropped = cropCanvasToBody(processed.canvas, cropRect);
+          if (cropped) {
+            workingCanvas = cropped.canvas;
+            workingWidth = cropped.width;
+            workingHeight = cropped.height;
+            workingLandmarks = remapLandmarksToCrop(
+              detection.landmarks,
+              cropRect,
+              processed.width,
+              processed.height,
+            );
+            didCrop = true;
+          }
+        }
+      }
+
+      const aspect = workingWidth / Math.max(workingHeight, 1);
+      const faceBlurBox: BlurBox | null = deriveFaceBlurBox(
+        view,
+        workingLandmarks,
+        aspect,
+        frontBlurStyleRef.current,
+      );
+
+      const validation = didCrop
+        ? validateViewPose(
+            {
+              view,
+              imageWidth: workingWidth,
+              imageHeight: workingHeight,
+              flippedHorizontal,
+              autoLandmarks: workingLandmarks,
+              worldLandmarks: detection.worldLandmarks,
+              manualOverrides: {},
+              faceBlurBox,
+            },
+            detection.poseCount,
+          )
+        : rawValidation;
 
       let previewUrl = '';
       try {
-        if (typeof processed.canvas.toDataURL === 'function') {
-          previewUrl = processed.canvas.toDataURL('image/jpeg', 0.85);
+        if (typeof workingCanvas.toDataURL === 'function') {
+          previewUrl = workingCanvas.toDataURL('image/jpeg', 0.85);
         }
       } catch {
         previewUrl = '';
@@ -431,13 +492,13 @@ export function NewAssessmentWizard({ userId }: NewAssessmentWizardProps) {
           view,
           status: 'ready',
           file,
-          unblurredCanvas: processed.canvas,
+          unblurredCanvas: workingCanvas,
           previewUrl,
-          width: processed.width,
-          height: processed.height,
+          width: workingWidth,
+          height: workingHeight,
           flippedHorizontal,
           poseCount: detection.poseCount,
-          autoLandmarks: detection.landmarks,
+          autoLandmarks: workingLandmarks,
           worldLandmarks: detection.worldLandmarks,
           manualOverrides: {},
           validation,

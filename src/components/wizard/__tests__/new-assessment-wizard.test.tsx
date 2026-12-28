@@ -542,4 +542,100 @@ describe('NewAssessmentWizard', () => {
     const blurOverlay = await findByTestId('face-blur-preview-front');
     expect(blurOverlay.parentElement?.getAttribute('dir')).toBe('ltr');
   });
+
+  it('auto-crops wide photos onto the user body on-device before blurring and uploading', async () => {
+    const drawImage = vi.fn();
+    const origCreateElement = document.createElement.bind(document);
+    const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      if (tag === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage, imageSmoothingEnabled: true }),
+          toDataURL: () => 'data:image/jpeg;base64,CROPPED',
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tag);
+    }) as typeof document.createElement);
+
+    // Wide 1600x1200 photo with a real-like canvas that has getContext
+    const frontPose = makeSyntheticView('front', { width: 1600, height: 1200 });
+    const leftPose = makeSyntheticView('left_side', { width: 1600, height: 1200 });
+    const rightPose = makeSyntheticView('right_side', { width: 1600, height: 1200 });
+    const backPose = makeSyntheticView('back', { width: 1600, height: 1200 });
+
+    normalizeImageToCanvas.mockResolvedValue({
+      canvas: {
+        width: 1600,
+        height: 1200,
+        getContext: () => ({ drawImage }),
+        toDataURL: () => 'data:image/jpeg;base64,RAW',
+      } as unknown as HTMLCanvasElement,
+      width: 1600,
+      height: 1200,
+    });
+
+    detectPoseOnCanvas
+      .mockResolvedValueOnce({
+        poseCount: 1,
+        landmarks: frontPose.autoLandmarks,
+        worldLandmarks: frontPose.worldLandmarks,
+        delegateUsed: 'CPU',
+        modelVariantUsed: 'heavy',
+      })
+      .mockResolvedValueOnce({
+        poseCount: 1,
+        landmarks: leftPose.autoLandmarks,
+        worldLandmarks: leftPose.worldLandmarks,
+        delegateUsed: 'CPU',
+        modelVariantUsed: 'heavy',
+      })
+      .mockResolvedValueOnce({
+        poseCount: 1,
+        landmarks: rightPose.autoLandmarks,
+        worldLandmarks: rightPose.worldLandmarks,
+        delegateUsed: 'CPU',
+        modelVariantUsed: 'heavy',
+      })
+      .mockResolvedValueOnce({
+        poseCount: 1,
+        landmarks: backPose.autoLandmarks,
+        worldLandmarks: backPose.worldLandmarks,
+        delegateUsed: 'CPU',
+        modelVariantUsed: 'heavy',
+      });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'cropped-1' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const { getByLabelText, getByRole, findByRole } = render(<NewAssessmentWizard userId="u-crop" />);
+      uploadAllFourPhotos(getByLabelText);
+
+      await waitFor(() => {
+        expect((getByRole('button', { name: /review landmarks/i }) as HTMLButtonElement).disabled).toBe(
+          false,
+        );
+      });
+
+      fireEvent.click(getByRole('button', { name: /review landmarks/i }));
+      fireEvent.click(await findByRole('button', { name: /save assessment/i }));
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+      const postBody = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+      expect(createAssessmentSchema.safeParse(postBody).success).toBe(true);
+      // Width stripped dramatically from 1600px wide room down to tight portrait frame
+      expect(postBody.views.front.imageWidth).toBeLessThan(800);
+      expect(postBody.views.front.imageWidth).toBeGreaterThanOrEqual(480);
+      expect(postBody.views.front.faceBlurBox).not.toBeNull();
+      // Cropped canvas was drawn via 9-arg sub-rect drawImage for all 4 views
+      expect(drawImage).toHaveBeenCalledTimes(4);
+    } finally {
+      createElementSpy.mockRestore();
+    }
+  });
 });

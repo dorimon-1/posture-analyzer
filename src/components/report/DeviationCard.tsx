@@ -14,6 +14,7 @@ import {
   interpolate,
   type Messages,
 } from '@/lib/i18n/locales';
+import { computeBodyCropRect } from '@/lib/posture/body-crop';
 import type { DeviationResult, Severity, ViewType } from '@/lib/posture/types';
 
 export interface DeviationCardProps {
@@ -108,6 +109,11 @@ export function DeviationCard({
   const severityLabel = getLocalizedSeverityLabel(deviation.severity, locale);
   const severityClass = SEVERITY_BADGE_CLASSES[deviation.severity];
   const signedMetric = formatSignedDeg(deviation.metricDeg);
+  const cropRect = computeBodyCropRect(
+    view.autoLandmarks,
+    view.imageWidth,
+    view.imageHeight,
+  );
 
   return (
     <article
@@ -213,7 +219,8 @@ export function DeviationCard({
                 imageWidth={view.imageWidth}
                 imageHeight={view.imageHeight}
                 overlays={deviation.overlays}
-                className="max-h-full max-w-full"
+                cropRect={cropRect}
+                className={cropRect ? 'h-full max-w-full' : 'max-h-full max-w-full'}
               />
             </div>
           </div>

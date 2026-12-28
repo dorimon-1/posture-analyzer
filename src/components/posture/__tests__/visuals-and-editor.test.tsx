@@ -180,6 +180,55 @@ describe('AnnotatedPhoto', () => {
     expect(container.querySelector('img')).not.toBeNull();
     expect(container.querySelector('svg')).toBeNull();
   });
+
+  it('applies exact CSS body-zoom and remaps SVG overlay coordinates when cropRect is provided', () => {
+    const cropRect = {
+      x: 0.25,
+      y: 0.1,
+      w: 0.5,
+      h: 0.8,
+      pixelX: 400,
+      pixelY: 120,
+      pixelW: 800,
+      pixelH: 960,
+    };
+
+    const { container } = render(
+      <AnnotatedPhoto
+        src="/api/assessments/1/photos/front"
+        alt="Cropped front view"
+        imageWidth={1600}
+        imageHeight={1200}
+        cropRect={cropRect}
+        overlays={[
+          { kind: 'dashed_vline', x: 0.5 },
+          { kind: 'dot', x: 0.5, y: 0.5, landmarkIndex: 11 },
+        ]}
+      />,
+    );
+
+    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper.style.aspectRatio).toBe('800 / 960');
+
+    const img = container.querySelector('img') as HTMLImageElement;
+    expect(img.style.position).toBe('absolute');
+    expect(img.style.maxWidth).toBe('none');
+    expect(img.style.width.endsWith('%')).toBe(true);
+    expect(parseFloat(img.style.width)).toBeCloseTo(200, 4);
+    expect(img.style.height.endsWith('%')).toBe(true);
+    expect(parseFloat(img.style.height)).toBeCloseTo(125, 4);
+    expect(img.style.left.endsWith('%')).toBe(true);
+    expect(parseFloat(img.style.left)).toBeCloseTo(-50, 4);
+    expect(img.style.top.endsWith('%')).toBe(true);
+    expect(parseFloat(img.style.top)).toBeCloseTo(-12.5, 4);
+
+    const svg = container.querySelector('svg');
+    expect(svg?.getAttribute('viewBox')).toBe('0 0 800 960');
+
+    const circle = container.querySelector('circle');
+    expect(Number(circle?.getAttribute('cx'))).toBeCloseTo(400, 4);
+    expect(Number(circle?.getAttribute('cy'))).toBeCloseTo(480, 4);
+  });
 });
 
 describe('LandmarkEditor', () => {

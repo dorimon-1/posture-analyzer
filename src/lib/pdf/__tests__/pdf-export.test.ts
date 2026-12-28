@@ -315,6 +315,44 @@ describe('Client-side PDF export & overlay baking', () => {
         expect(close).toHaveBeenCalledTimes(1);
       }
     });
+
+    it('draws cropped sub-rect and remapped overlays when cropRect is provided', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        blob: async () => new Blob(['fake-jpg'], { type: 'image/jpeg' }),
+      });
+      const bitmap = { width: 1600, height: 1200, close: vi.fn() };
+      vi.stubGlobal('fetch', fetchMock);
+      vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap));
+      const { ctx, canvas } = makeCanvasStub();
+      vi.stubGlobal('document', {
+        createElement: vi.fn(() => canvas),
+      });
+
+      const cropRect = {
+        x: 0.25,
+        y: 0.1,
+        w: 0.5,
+        h: 0.8,
+        pixelX: 400,
+        pixelY: 120,
+        pixelW: 800,
+        pixelH: 960,
+      };
+
+      await bakePhotoWithOverlays(
+        '/api/assessments/a1/photos/front',
+        [{ kind: 'dot', x: 0.5, y: 0.5, landmarkIndex: 11 }],
+        { maxEdge: 1000, quality: 0.85, cropRect },
+      );
+
+      expect(canvas.width).toBe(800);
+      expect(canvas.height).toBe(960);
+      expect(ctx.drawImage).toHaveBeenCalledWith(bitmap, 400, 120, 800, 960, 0, 0, 800, 960);
+      // Dot at full-image (0.5, 0.5) maps to cropped (0.5, 0.5) -> pixel (400, 480)
+      expect(ctx.arc).toHaveBeenCalledWith(400, 480, expect.any(Number), 0, Math.PI * 2);
+    });
   });
 
   describe('PostureReportDocument.tsx', () => {

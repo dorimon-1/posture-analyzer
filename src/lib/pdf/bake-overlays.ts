@@ -1,6 +1,11 @@
 'use client';
 
 import type { AssessmentDetail } from '@/lib/api/assessment-schemas';
+import {
+  computeBodyCropRect,
+  remapOverlaysToCrop,
+  type BodyCropRect,
+} from '@/lib/posture/body-crop';
 import { OVERLAY_STYLE } from '@/lib/posture/overlays';
 import { VIEW_TYPES, type OverlayPrimitive, type ViewType } from '@/lib/posture/types';
 
@@ -13,6 +18,7 @@ export interface BakePhotoOptions {
   maxEdge?: number;
   maxHeight?: number;
   quality?: number;
+  cropRect?: BodyCropRect | null;
 }
 
 const DEFAULT_MAX_EDGE = 1000;
@@ -196,7 +202,25 @@ export function bakeAnnotatedPhotoJpeg(
   overlays: OverlayPrimitive[],
   opts?: BakePhotoOptions,
 ): string {
-  const { width, height } = computeTargetDimensions(bitmap.width, bitmap.height, opts);
+  const crop = opts?.cropRect ?? null;
+  const activeCrop =
+    crop &&
+    Number.isFinite(crop.pixelX) &&
+    Number.isFinite(crop.pixelY) &&
+    Number.isFinite(crop.pixelW) &&
+    Number.isFinite(crop.pixelH) &&
+    Number.isFinite(crop.w) &&
+    Number.isFinite(crop.h) &&
+    crop.pixelW > 0 &&
+    crop.pixelH > 0 &&
+    crop.w > 0 &&
+    crop.h > 0
+      ? crop
+      : null;
+
+  const srcW = activeCrop ? activeCrop.pixelW : bitmap.width;
+  const srcH = activeCrop ? activeCrop.pixelH : bitmap.height;
+  const { width, height } = computeTargetDimensions(srcW, srcH, opts);
   const quality = opts?.quality ?? DEFAULT_JPEG_QUALITY;
 
   const canvas = document.createElement('canvas');
@@ -208,8 +232,23 @@ export function bakeAnnotatedPhotoJpeg(
     throw new Error('Could not initialize 2D canvas context for PDF overlay baking.');
   }
 
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  drawOverlayPrimitives(ctx, width, height, overlays);
+  if (activeCrop) {
+    ctx.drawImage(
+      bitmap,
+      activeCrop.pixelX,
+      activeCrop.pixelY,
+      activeCrop.pixelW,
+      activeCrop.pixelH,
+      0,
+      0,
+      width,
+      height,
+    );
+    drawOverlayPrimitives(ctx, width, height, remapOverlaysToCrop(overlays, activeCrop));
+  } else {
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    drawOverlayPrimitives(ctx, width, height, overlays);
+  }
 
   return canvas.toDataURL('image/jpeg', quality);
 }
@@ -221,13 +260,14 @@ export function bakeAnnotatedPhotoJpeg(
 export async function bakePhotoWithOverlays(
   photoUrl: string,
   overlays: OverlayPrimitive[],
-  opts?: { maxEdge?: number; quality?: number },
+  opts?: { maxEdge?: number; quality?: number; cropRect?: BodyCropRect | null },
 ): Promise<string> {
   const bitmap = await loadSameOriginPhoto(photoUrl);
   try {
     return bakeAnnotatedPhotoJpeg(bitmap, overlays, {
       maxEdge: opts?.maxEdge ?? DEFAULT_MAX_EDGE,
       quality: opts?.quality ?? DEFAULT_JPEG_QUALITY,
+      cropRect: opts?.cropRect ?? null,
     });
   } finally {
     bitmap.close?.();
@@ -265,6 +305,16 @@ export async function bakeAssessmentPdfImages(
       throw firstError;
     }
 
+    const cropByView = {} as Record<ViewType, BodyCropRect | null>;
+    for (const view of VIEW_TYPES) {
+      const viewDto = assessment.views[view];
+      cropByView[view] = computeBodyCropRect(
+        viewDto.autoLandmarks,
+        viewDto.imageWidth,
+        viewDto.imageHeight,
+      );
+    }
+
     const coverByView = {} as Record<ViewType, string>;
     for (const view of VIEW_TYPES) {
       const bitmap = bitmaps.get(view);
@@ -274,6 +324,7 @@ export async function bakeAssessmentPdfImages(
       coverByView[view] = bakeAnnotatedPhotoJpeg(bitmap, [], {
         maxHeight: DEFAULT_COVER_MAX_HEIGHT,
         quality: DEFAULT_JPEG_QUALITY,
+        cropRect: cropByView[view],
       });
     }
 
@@ -289,6 +340,7 @@ export async function bakeAssessmentPdfImages(
       deviationById[deviation.id] = bakeAnnotatedPhotoJpeg(bitmap, deviation.overlays, {
         maxHeight: DEFAULT_DEVIATION_MAX_HEIGHT,
         quality: DEFAULT_JPEG_QUALITY,
+        cropRect: cropByView[deviation.primaryView],
       });
     }
 

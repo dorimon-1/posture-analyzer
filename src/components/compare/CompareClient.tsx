@@ -37,6 +37,7 @@ import type {
   DeviationComparisonStatus,
   DeviationDelta,
 } from '@/lib/posture/compare';
+import { computeBodyCropRect } from '@/lib/posture/body-crop';
 import { getScoreBand } from '@/lib/posture/thresholds';
 import type { DeviationId } from '@/lib/posture/types';
 
@@ -648,84 +649,110 @@ export function CompareClient({
                 {/* Side-by-side Annotated Photos */}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {/* Baseline photo */}
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-[#0F172A]">
-                        {interpolate(messages.compare.baselineDate, {
-                          date: formatShortDate(baseline.takenAt),
-                        })}
-                      </span>
-                      <span
-                        dir="ltr"
-                        className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${
-                          SEVERITY_BADGE_CLASSES[baseSelectedDev.severity]
-                        }`}
-                      >
-                        {formatSignedDeg(baseSelectedDev.metricDeg)}
-                      </span>
-                    </div>
-                    <div className="flex h-[320px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2">
-                      <AnnotatedPhoto
-                        src={baseline.views[baseSelectedDev.primaryView].photoUrl}
-                        alt={interpolate(messages.compare.baselinePhotoAlt, {
-                          title: selectedTitle,
-                          view: getLocalizedViewLabel(
-                            baseSelectedDev.primaryView,
-                            locale,
-                            'display',
-                          ),
-                        })}
-                        imageWidth={baseline.views[baseSelectedDev.primaryView].imageWidth}
-                        imageHeight={baseline.views[baseSelectedDev.primaryView].imageHeight}
-                        overlays={baseSelectedDev.overlays}
-                        className="max-h-full max-w-full"
-                      />
-                    </div>
-                    <p className="text-[11px] text-[#64748B]">
-                      {getLocalizedViewLabel(baseSelectedDev.primaryView, locale, 'display')} ·{' '}
-                      {getLocalizedSeverityLabel(baseSelectedDev.severity, locale)}
-                    </p>
-                  </div>
+                  {(() => {
+                    const baseView = baseline.views[baseSelectedDev.primaryView];
+                    const baseCropRect = computeBodyCropRect(
+                      baseView.autoLandmarks,
+                      baseView.imageWidth,
+                      baseView.imageHeight,
+                    );
+                    return (
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#0F172A]">
+                            {interpolate(messages.compare.baselineDate, {
+                              date: formatShortDate(baseline.takenAt),
+                            })}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${
+                              SEVERITY_BADGE_CLASSES[baseSelectedDev.severity]
+                            }`}
+                          >
+                            {formatSignedDeg(baseSelectedDev.metricDeg)}
+                          </span>
+                        </div>
+                        <div className="flex h-[320px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2">
+                          <AnnotatedPhoto
+                            src={baseView.photoUrl}
+                            alt={interpolate(messages.compare.baselinePhotoAlt, {
+                              title: selectedTitle,
+                              view: getLocalizedViewLabel(
+                                baseSelectedDev.primaryView,
+                                locale,
+                                'display',
+                              ),
+                            })}
+                            imageWidth={baseView.imageWidth}
+                            imageHeight={baseView.imageHeight}
+                            overlays={baseSelectedDev.overlays}
+                            cropRect={baseCropRect}
+                            className={
+                              baseCropRect ? 'h-full max-w-full' : 'max-h-full max-w-full'
+                            }
+                          />
+                        </div>
+                        <p className="text-[11px] text-[#64748B]">
+                          {getLocalizedViewLabel(baseSelectedDev.primaryView, locale, 'display')} ·{' '}
+                          {getLocalizedSeverityLabel(baseSelectedDev.severity, locale)}
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   {/* Current / Follow-up photo */}
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-[#0F172A]">
-                        {interpolate(messages.compare.currentDate, {
-                          date: formatShortDate(followUp.takenAt),
-                        })}
-                      </span>
-                      <span
-                        dir="ltr"
-                        className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${
-                          SEVERITY_BADGE_CLASSES[followSelectedDev.severity]
-                        }`}
-                      >
-                        {formatSignedDeg(followSelectedDev.metricDeg)}
-                      </span>
-                    </div>
-                    <div className="flex h-[320px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2">
-                      <AnnotatedPhoto
-                        src={followUp.views[followSelectedDev.primaryView].photoUrl}
-                        alt={interpolate(messages.compare.currentPhotoAlt, {
-                          title: selectedTitle,
-                          view: getLocalizedViewLabel(
-                            followSelectedDev.primaryView,
-                            locale,
-                            'display',
-                          ),
-                        })}
-                        imageWidth={followUp.views[followSelectedDev.primaryView].imageWidth}
-                        imageHeight={followUp.views[followSelectedDev.primaryView].imageHeight}
-                        overlays={followSelectedDev.overlays}
-                        className="max-h-full max-w-full"
-                      />
-                    </div>
-                    <p className="text-[11px] text-[#64748B]">
-                      {getLocalizedViewLabel(followSelectedDev.primaryView, locale, 'display')} ·{' '}
-                      {getLocalizedSeverityLabel(followSelectedDev.severity, locale)}
-                    </p>
-                  </div>
+                  {(() => {
+                    const followView = followUp.views[followSelectedDev.primaryView];
+                    const followCropRect = computeBodyCropRect(
+                      followView.autoLandmarks,
+                      followView.imageWidth,
+                      followView.imageHeight,
+                    );
+                    return (
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#0F172A]">
+                            {interpolate(messages.compare.currentDate, {
+                              date: formatShortDate(followUp.takenAt),
+                            })}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 ring-inset ${
+                              SEVERITY_BADGE_CLASSES[followSelectedDev.severity]
+                            }`}
+                          >
+                            {formatSignedDeg(followSelectedDev.metricDeg)}
+                          </span>
+                        </div>
+                        <div className="flex h-[320px] items-center justify-center overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2">
+                          <AnnotatedPhoto
+                            src={followView.photoUrl}
+                            alt={interpolate(messages.compare.currentPhotoAlt, {
+                              title: selectedTitle,
+                              view: getLocalizedViewLabel(
+                                followSelectedDev.primaryView,
+                                locale,
+                                'display',
+                              ),
+                            })}
+                            imageWidth={followView.imageWidth}
+                            imageHeight={followView.imageHeight}
+                            overlays={followSelectedDev.overlays}
+                            cropRect={followCropRect}
+                            className={
+                              followCropRect ? 'h-full max-w-full' : 'max-h-full max-w-full'
+                            }
+                          />
+                        </div>
+                        <p className="text-[11px] text-[#64748B]">
+                          {getLocalizedViewLabel(followSelectedDev.primaryView, locale, 'display')} ·{' '}
+                          {getLocalizedSeverityLabel(followSelectedDev.severity, locale)}
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Finding notes comparison */}

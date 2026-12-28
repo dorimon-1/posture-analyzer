@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '@/components/i18n/I18nProvider';
+import { AnnotatedPhoto } from '@/components/posture/AnnotatedPhoto';
 import { LandmarkEditor } from '@/components/posture/LandmarkEditor';
 import type { AssessmentDetail } from '@/lib/api/assessment-schemas';
 import {
@@ -34,6 +35,7 @@ import {
   interpolate,
 } from '@/lib/i18n/locales';
 import { analyzePosture } from '@/lib/posture/analyze';
+import { computeBodyCropRect } from '@/lib/posture/body-crop';
 import { getScoreBand } from '@/lib/posture/thresholds';
 import {
   VIEW_TYPES,
@@ -725,22 +727,32 @@ export function AssessmentReportClient({
               {VIEW_TYPES.map((vt) => {
                 const viewDto = assessment.views[vt];
                 const adjustedCount = Object.keys(viewDto.manualOverrides ?? {}).length;
+                const cropRect = computeBodyCropRect(
+                  viewDto.autoLandmarks,
+                  viewDto.imageWidth,
+                  viewDto.imageHeight,
+                );
                 return (
                   <figure
                     key={vt}
                     className="group relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]"
                   >
-                    <div className="aspect-[3/4] w-full overflow-hidden bg-slate-100">
-                      {/* Plain <img> intentionally used to consume 0 Vercel Image Optimization quota */}
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                    <div className="flex aspect-[3/4] w-full items-center justify-center overflow-hidden bg-slate-100">
+                      <AnnotatedPhoto
                         src={viewDto.photoUrl}
                         alt={interpolate(messages.report.photoAlt, {
                           view: getLocalizedViewLabel(vt, locale, 'display'),
                         })}
-                        width={viewDto.imageWidth}
-                        height={viewDto.imageHeight}
-                        className="h-full w-full object-cover"
+                        imageWidth={viewDto.imageWidth}
+                        imageHeight={viewDto.imageHeight}
+                        overlays={[]}
+                        showOverlays={false}
+                        cropRect={cropRect}
+                        className={
+                          cropRect
+                            ? 'h-full max-w-full rounded-none'
+                            : 'max-h-full max-w-full rounded-none'
+                        }
                       />
                     </div>
                     <figcaption className="flex items-center justify-between border-t border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs">
