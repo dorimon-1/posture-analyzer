@@ -9,6 +9,11 @@ export const he: Messages = {
     loginDescription: 'התחברו לסביבת העבודה הפרטית שלכם להערכת יציבה ב-PostureCheck.',
     signupTitle: 'יצירת חשבון — PostureCheck',
     signupDescription: 'צרו חשבון פרטי ב-PostureCheck למעקב אחר היציבה שלכם לאורך זמן.',
+    consentTitle: 'אישור גישה לסוכן AI — PostureCheck',
+    consentDescription: 'בדקו ואשרו גישת קריאה בלבד עבור סוכן AI המתחבר לחשבון PostureCheck שלכם.',
+    settingsTitle: 'חיבורי סוכני AI ‏(MCP) — PostureCheck',
+    settingsDescription:
+      'חברו את סוכן ה-AI האישי שלכם לקריאת הערכות היציבה ולניהול חיבורים פעילים.',
   },
   common: {
     appName: 'PostureCheck',
@@ -54,6 +59,7 @@ export const he: Messages = {
     dashboard: 'לוח בקרה',
     newAssessment: 'בדיקה חדשה',
     compare: 'השוואה',
+    aiAgents: 'סוכני AI',
     signOut: 'התנתקות',
     signingOut: 'מתנתק...',
   },
@@ -104,6 +110,9 @@ export const he: Messages = {
     headingWithName: 'לוח בקרת היציבה של {name}',
     subtitle: 'ניתוח ביומכני דטרמיניסטי מ-4 זוויות עמידה והיסטוריית איזון לאורך זמן.',
     privacyBadge: 'זיהוי נקודות פרטי במכשיר',
+    connectAgentPill: 'חיבור סוכן AI ‏(MCP)',
+    agentTip: 'חברו את סוכן ה-AI שלכם כדי לבנות תוכנית תרגול מתקנת אישית מהבדיקות שלכם.',
+    agentSetupAction: 'להגדרה',
     latestScoreSection: 'ציון היציבה האחרון',
     latestScoreLabel: 'ציון היציבה האחרון',
     vsPrev: '{delta}% לעומת הקודמת',
@@ -864,5 +873,92 @@ export const he: Messages = {
       },
     },
     disclaimer: 'דוח זה מתאר את מה שהמצלמה מדדה. אין מדובר באבחנה רפואית.',
+  },
+  oauthConsent: {
+    badge: 'גישת קריאה בלבד לסוכן',
+    heading: '{client} מבקש להתחבר לחשבון שלך',
+    unknownClient: 'סוכן AI',
+    signedInAs: 'מחובר כ-',
+    permissionsLabel: 'הרשאות מבוקשות',
+    scopeReadTitle: 'קריאת הערכות היציבה שלך',
+    scopeReadDesc:
+      'ציונים, כל 10 הסטיות הביומכניות, רמות חומרה, ממצאים, מגמות והשוואות — ללא התמונות שלך.',
+    scopePhotosTitle: 'גישה לתמונות ונקודות הציון',
+    scopePhotosDesc:
+      'קישורי תמונות מטושטשות-פנים וקואורדינטות שלד. השאירו לא מסומן לשיתוף מדידות בלבד.',
+    scopeOpenidTitle: 'אימות זהות החשבון שלך',
+    scopeOpenidDesc: 'מאשר איזה חשבון PostureCheck מחובר.',
+    scopeOfflineTitle: 'שמירה על חיבור אוטומטי',
+    scopeOfflineDesc: 'מאפשר לסוכן לרענן גישה מבלי לבקש ממך להתחבר מחדש בכל פעם.',
+    optionalBadge: 'אופציונלי · כבוי כברירת מחדל',
+    approveButton: 'אישור גישה',
+    approvingButton: 'מאשר...',
+    denyButton: 'דחייה',
+    denyingButton: 'דוחה...',
+    missingRequestTitle: 'בקשת האישור חסרה',
+    missingRequestBody:
+      'יש לפתוח עמוד זה דרך סוכן AI במהלך תהליך ההתחברות ב-OAuth. ניתן להעתיק את כתובת ה-MCP מהגדרות סוכני ה-AI.',
+    goToSettings: 'פתיחת הגדרות סוכני AI',
+    footerDisclaimer:
+      'נתוני סקר לקריאה בלבד — אינם מהווים אבחנה רפואית. ניתן לבטל גישה בכל עת בהגדרות סוכני AI.',
+    errorGeneric: 'לא ניתן להשלים את האישור כרגע. נא לנסות שוב מתוך הסוכן.',
+  },
+  settings: {
+    heading: 'חיבורי סוכני AI ‏(MCP)',
+    subtitle:
+      'חברו את סוכן ה-AI האישי שלכם (Muse, Claude, ChatGPT או כל לקוח MCP) לקריאת הערכות היציבה שלכם ולבניית תוכנית תרגול מתקנת אישית. קריאה בלבד — סוכנים לעולם אינם יכולים להעלות, לערוך או למחוק מידע.',
+    readOnlyBadge: 'קריאה בלבד · OAuth 2.1',
+    connectHeading: 'חיבור סוכן AI',
+    connectHint: 'גילוי OAuth אוטומטי · ללא צורך במפתח API',
+    endpointLabel: '1. כתובת שרת ה-MCP',
+    endpointNote:
+      'הדביקו את הכתובת בהגדרות ה-MCP או החיבורים של הסוכן. תתבקשו להתחבר ולאשר גישה במסך ההרשאות.',
+    copyUrl: 'העתקת כתובת MCP',
+    copied: 'הועתק!',
+    promptLabel: '2. העתקת הנחיית פתיחה לסוכן שלכם (למשל Muse)',
+    copyPrompt: 'העתקת הנחיה',
+    prompts: {
+      programLabel: 'בניית תוכנית תרגול',
+      programText:
+        'התחבר לשרת ה-MCP שלי ב-PostureCheck בכתובת {url}, קרא את הערכת היציבה האחרונה שלי והסטיות שנמצאו, ובנה לי תוכנית שבועית אישית של תרגילי תנועה וחיזוק מתקנים על סמך הממצאים.',
+      adjustLabel: 'מעקב ועדכון תוכנית',
+      adjustText:
+        'השתמש בשרת ה-MCP שלי בכתובת {url} כדי לבדוק את מגמת ציון היציבה שלי לאורך זמן, לזהות אילו סטיות השתפרו או נשארו, ולהתאים את תוכנית התרגול שלי.',
+      compareLabel: 'השוואת לפני ואחרי',
+      compareText:
+        'התחבר ל-{url} והשווה בין הערכת הבסיס להערכת היציבה האחרונה שלי, ואז אמור לי במה להתמקד הלאה בשגרת האימון שלי.',
+    },
+    clientTabs: {
+      museLabel: 'Muse / סוכן צ׳אט',
+      museSteps: [
+        '1. פתחו חיבורים / MCP ב-Muse (או הדביקו ישירות בצ׳אט אחת מהנחיות הפתיחה למעלה).',
+        '2. הזינו את כתובת שרת ה-MCP: {url}',
+        '3. התחברו ל-PostureCheck ואשרו גישת קריאה בלבד (תמונות נשארות כבויות כברירת מחדל).',
+      ],
+      claudeLabel: 'Claude / Cursor (חיבור מרוחק)',
+      claudeSteps: [
+        '1. הוסיפו שרת Remote MCP / Streamable HTTP לכתובת {url}.',
+        '2. השאירו את האימות על OAuth — הגילוי מתבצע אוטומטית דרך /.well-known/oauth-protected-resource.',
+        '3. השלימו התחברות ואישור בדפדפן פעם אחת.',
+      ],
+      inspectorLabel: 'MCP Inspector (כלי בדיקה)',
+      inspectorSteps: [
+        '1. הריצו מקומית את הפקודה npx @modelcontextprotocol/inspector.',
+        '2. בחרו Streamable HTTP והזינו את הכתובת {url}.',
+        '3. לחצו Connect — גילוי OAuth, רישום לקוח דינמי, התחברות ואישור ירוצו אוטומטית.',
+      ],
+    },
+    connectedHeading: 'סוכנים מחוברים',
+    connectedSubtitle: 'ביטול גישה של סוכן פוסל מיד את אסימוני הגישה והרענון שלו.',
+    connectedEmpty: 'עדיין אין סוכני AI מחוברים. חברו סוכן למעלה כדי להתחיל.',
+    connectedSince: 'מחובר מאז {date}',
+    revokeButton: 'ביטול גישה',
+    revokingButton: 'מבטל...',
+    revokeError: 'לא ניתן לבטל את הגישה לסוכן כרגע. נא לנסות שוב.',
+    loadError: 'לא ניתן לטעון את רשימת הסוכנים המחוברים.',
+    scopeReadBadge: 'נתוני יציבה (ללא תמונות)',
+    scopePhotosBadge: 'תמונות ונקודות שלד',
+    disclaimer:
+      'PostureCheck מספקת מדידות סקר בלבד ואינה מהווה אבחנה רפואית. יש להתייעץ עם איש מקצוע מוסמך או פיזיותרפיסט במקרה של כאב או שאלה רפואית.',
   },
 };

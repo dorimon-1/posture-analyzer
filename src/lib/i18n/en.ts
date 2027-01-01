@@ -9,6 +9,12 @@ export const en = {
     signupTitle: 'Create account — PostureCheck',
     signupDescription:
       'Create your private PostureCheck account to track standing posture over time.',
+    consentTitle: 'Authorize AI Agent — PostureCheck',
+    consentDescription:
+      'Review and approve read-only access for an AI agent connecting to your PostureCheck account.',
+    settingsTitle: 'AI Agent Connections (MCP) — PostureCheck',
+    settingsDescription:
+      'Connect your personal AI agent to read your posture assessments and manage active connections.',
   },
   common: {
     appName: 'PostureCheck',
@@ -54,6 +60,7 @@ export const en = {
     dashboard: 'Dashboard',
     newAssessment: 'New Assessment',
     compare: 'Compare',
+    aiAgents: 'AI Agents',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
   },
@@ -104,6 +111,9 @@ export const en = {
     headingWithName: "{name}'s Posture Dashboard",
     subtitle: 'Deterministic 4-view standing biomechanics and longitudinal alignment history.',
     privacyBadge: 'Private on-device landmarking',
+    connectAgentPill: 'Connect AI Agent (MCP)',
+    agentTip: 'Connect your AI agent to build a personalized corrective posture program from your scans.',
+    agentSetupAction: 'Set up',
     latestScoreSection: 'Latest posture score',
     latestScoreLabel: 'Latest Posture Score',
     vsPrev: '{delta}% vs prev',
@@ -888,6 +898,94 @@ export const en = {
     },
     disclaimer:
       'This report describes what the camera measured. It is not a medical diagnosis.',
+  },
+  oauthConsent: {
+    badge: 'Read-Only Agent Access',
+    heading: '{client} wants to connect to your account',
+    unknownClient: 'An AI agent',
+    signedInAs: 'Signed in as',
+    permissionsLabel: 'Permissions requested',
+    scopeReadTitle: 'Read your posture assessments',
+    scopeReadDesc:
+      'Scores, all 10 biomechanical deviations, severities, findings, trends, and comparisons — not your photos.',
+    scopePhotosTitle: 'Access assessment photos & landmarks',
+    scopePhotosDesc:
+      'Face-blurred photo URLs and pose landmark coordinates. Leave unchecked to share measurements only.',
+    scopeOpenidTitle: 'Verify your account identity',
+    scopeOpenidDesc: 'Confirms which PostureCheck account is connected.',
+    scopeOfflineTitle: 'Stay connected automatically',
+    scopeOfflineDesc: 'Allows your agent to refresh access without asking you to sign in again.',
+    optionalBadge: 'Optional · Off by default',
+    approveButton: 'Allow Access',
+    approvingButton: 'Approving...',
+    denyButton: 'Deny',
+    denyingButton: 'Denying...',
+    missingRequestTitle: 'Authorization request missing',
+    missingRequestBody:
+      'This page must be opened by an AI agent during OAuth sign-in. You can copy your MCP endpoint from AI Agent Settings.',
+    goToSettings: 'Open AI Agent Settings',
+    footerDisclaimer:
+      'Read-only screening data — not a medical diagnosis. You can revoke access anytime in AI Agents settings.',
+    errorGeneric: 'Unable to complete authorization. Please try again from your agent.',
+  },
+  settings: {
+    heading: 'AI Agent Connections (MCP)',
+    subtitle:
+      'Connect your personal AI agent (Muse, Claude, ChatGPT, or any MCP client) to read your own posture assessments and build a personalized corrective program. Strictly read-only — agents can never upload, edit, or delete data.',
+    readOnlyBadge: 'Read-only · OAuth 2.1',
+    connectHeading: 'Connect an AI Agent',
+    connectHint: 'Auto-discovers OAuth · No API key needed',
+    endpointLabel: '1. MCP Server URL',
+    endpointNote:
+      'Paste this URL into your agent’s MCP or Connectors settings. You will sign in and approve access on the consent screen.',
+    copyUrl: 'Copy MCP URL',
+    copied: 'Copied!',
+    promptLabel: '2. Copy a starter prompt for your agent (e.g. Muse)',
+    copyPrompt: 'Copy Prompt',
+    prompts: {
+      programLabel: 'Build corrective program',
+      programText:
+        'Connect to my PostureCheck MCP server at {url}, read my latest posture assessment and deviations, and build me a personalized weekly corrective exercise and mobility program based on the findings.',
+      adjustLabel: 'Track & adjust program',
+      adjustText:
+        'Use my PostureCheck MCP server at {url} to review my posture score trend over time, see which deviations improved or persisted, and adjust my corrective posture program.',
+      compareLabel: 'Compare before & after',
+      compareText:
+        'Connect to {url} and compare my baseline and latest posture assessments side by side, then tell me what to focus on next in my routine.',
+    },
+    clientTabs: {
+      museLabel: 'Muse / Chat Agent',
+      museSteps: [
+        '1. Open Connectors / MCP in Muse (or paste one of the starter prompts above directly in chat).',
+        '2. Enter the MCP Server URL: {url}',
+        '3. Sign in to PostureCheck and approve read-only access (photos remain off by default).',
+      ],
+      claudeLabel: 'Claude / Cursor',
+      claudeSteps: [
+        '1. Add a Remote MCP / Streamable HTTP server pointing to {url}.',
+        '2. Leave authentication on OAuth — discovery runs automatically via /.well-known/oauth-protected-resource.',
+        '3. Complete the browser sign-in and consent prompt once.',
+      ],
+      inspectorLabel: 'MCP Inspector',
+      inspectorSteps: [
+        '1. Run npx @modelcontextprotocol/inspector locally.',
+        '2. Choose Streamable HTTP and enter {url}.',
+        '3. Click Connect — OAuth discovery, dynamic client registration, login, and consent run automatically.',
+      ],
+    },
+    connectedHeading: 'Connected Agents',
+    connectedSubtitle:
+      'Revoking an agent immediately invalidates its access and refresh tokens.',
+    connectedEmpty: 'No AI agents connected yet. Connect one above to get started.',
+    connectedSince: 'Connected {date}',
+    revokeButton: 'Revoke',
+    revokingButton: 'Revoking...',
+    revokeError: 'Unable to revoke this agent right now. Please try again.',
+    loadError: 'Unable to load connected agents.',
+    scopeReadBadge: 'Posture data (no photos)',
+    scopePhotosBadge: 'Photos & landmarks',
+    disclaimer:
+      'PostureCheck provides screening measurements only, not a medical diagnosis. Consult a qualified clinician or physical therapist for pain or clinical concerns.',
   },
 } as const;
 

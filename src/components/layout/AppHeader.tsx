@@ -14,7 +14,7 @@ export interface AppHeaderProps {
 }
 
 interface NavItem {
-  key: 'dashboard' | 'newAssessment' | 'compare';
+  key: 'dashboard' | 'newAssessment' | 'compare' | 'aiAgents';
   href: string;
   isActive: (pathname: string) => boolean;
 }
@@ -34,6 +34,11 @@ const NAV_ITEMS: readonly NavItem[] = [
     key: 'compare',
     href: '/compare',
     isActive: (pathname) => pathname === '/compare' || pathname.startsWith('/compare/'),
+  },
+  {
+    key: 'aiAgents',
+    href: '/settings',
+    isActive: (pathname) => pathname === '/settings' || pathname.startsWith('/settings/'),
   },
 ];
 

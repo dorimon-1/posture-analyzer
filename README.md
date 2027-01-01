@@ -96,6 +96,20 @@ npm run build
 - `src/app/api/` — Authenticated REST endpoints (`/api/assessments/**`, `/api/uploads/**`, `/api/auth/[...all]`).
 - `src/lib/pdf/` — Lazy client-side `@react-pdf/renderer` document generator and high-DPI canvas overlay baker.
 
+## Connect your AI agent (MCP)
+
+Posture Analyzer remains **100% zero-LLM**, while letting each user connect their own personal AI agent (such as Muse, Claude, ChatGPT, Cursor, or MCP Inspector) via a **read-only MCP server** authenticated with OAuth 2.1 so the agent can read their assessments and build a personalized corrective exercise program.
+
+- **MCP Endpoint URL**: `https://<your-domain>/api/mcp` (supports Streamable HTTP for both 2025 and 2026-07-28 MCP clients)
+- **Discovery & Client Registration**: Automatic RFC 9728 (`/.well-known/oauth-protected-resource`) and RFC 8414 (`/.well-known/oauth-authorization-server/api/auth`) discovery, plus CIMD and dynamic client registration (`/api/auth/oauth2/register`).
+- **Scopes (Read-Only)**:
+  - `posture:read` *(default)* — scores, all 10 biomechanical deviations (severity, direction, angle, finding text), warnings, trends, and comparisons. **Never includes photo URLs, landmarks, or overlays.**
+  - `posture:photos` *(opt-in, unchecked by default on the consent screen)* — face-blurred photo URLs and pose landmark coordinates.
+  - No write scopes exist in v1; agents cannot create, edit, delete, or upload anything, and MCP bearer tokens cannot access cookie-authenticated REST routes.
+- **Available Tools**: `list_assessments`, `get_assessment`, `compare_assessments`, and `get_score_trend`.
+- **Setup & Starter Prompts**: Open **AI Agents** (`/settings`) in the app to copy your MCP endpoint URL or ready-to-paste starter prompts for building and adjusting a corrective posture program.
+- **Revoking Access**: Go to **AI Agents** (`/settings`) and click **Revoke** next to any connected agent. Revocation deletes the OAuth consent and tokens and **immediately** invalidates active access tokens on `/api/mcp`.
+
 ## Disclaimer
 
 This application provides educational posture estimation based on 2D photographic landmarks and deterministic geometric rules. It is **not** a medical device and does not provide clinical diagnoses or treatment advice.

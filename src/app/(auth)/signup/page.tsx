@@ -17,7 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 interface SignupPageProps {
-  searchParams?: Promise<{ next?: string | string[] }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
 function resolveNextPath(raw?: string | string[]): string {
@@ -37,12 +37,31 @@ function resolveNextPath(raw?: string | string[]): string {
   return trimmed;
 }
 
+function extractOAuthQueryString(
+  params?: Record<string, string | string[] | undefined>,
+): string | undefined {
+  if (!params) return undefined;
+  const hasOAuth = Boolean(params.sig || params.client_id);
+  if (!hasOAuth) return undefined;
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'next') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) qs.append(key, item);
+    } else if (typeof value === 'string') {
+      qs.set(key, value);
+    }
+  }
+  return qs.toString() || undefined;
+}
+
 export default async function SignupPage({ searchParams }: SignupPageProps) {
   const resolvedParams = searchParams ? await searchParams : undefined;
   const nextPath = resolveNextPath(resolvedParams?.next);
+  const oauthQueryString = extractOAuthQueryString(resolvedParams);
 
   const session = await getServerSession();
-  if (session) {
+  if (session && !oauthQueryString) {
     redirect(nextPath);
   }
 
@@ -57,7 +76,12 @@ export default async function SignupPage({ searchParams }: SignupPageProps) {
       <div className="absolute end-4 top-4 z-10 sm:end-6 sm:top-6">
         <LanguageSwitcher />
       </div>
-      <AuthForm mode="signup" enabledOAuth={enabledOAuth} nextPath={nextPath} />
+      <AuthForm
+        mode="signup"
+        enabledOAuth={enabledOAuth}
+        nextPath={nextPath}
+        oauthQueryString={oauthQueryString}
+      />
     </main>
   );
 }

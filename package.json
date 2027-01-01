@@ -18,8 +18,12 @@
     "db:push": "drizzle-kit push"
   },
   "dependencies": {
+    "@better-auth/cimd": "1.7.32",
     "@better-auth/drizzle-adapter": "1.7.32",
+    "@better-auth/mcp": "1.7.32",
+    "@better-auth/oauth-provider": "1.7.32",
     "@mediapipe/tasks-vision": "0.10.35",
+    "@modelcontextprotocol/server": "2.6.0",
     "@neondatabase/serverless": "1.2.0",
     "@react-pdf/renderer": "4.9.2",
     "@vercel/blob": "3.0.1",

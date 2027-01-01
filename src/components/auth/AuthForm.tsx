@@ -15,6 +15,7 @@ export interface AuthFormProps {
   enabledOAuth?: EnabledOAuthProviders;
   oauthProviders?: EnabledOAuthProviders;
   nextPath?: string;
+  oauthQueryString?: string;
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -71,6 +72,7 @@ export function AuthForm({
   enabledOAuth,
   oauthProviders,
   nextPath,
+  oauthQueryString,
 }: AuthFormProps) {
   const router = useRouter();
   const { messages } = useI18n();
@@ -91,12 +93,12 @@ export function AuthForm({
   const [socialPending, setSocialPending] = useState<'google' | 'github' | null>(null);
 
   const hasAnyOAuth = Boolean(providers.google || providers.github);
-  const altHref =
-    destination !== '/'
-      ? `${isSignup ? '/login' : '/signup'}?next=${encodeURIComponent(destination)}`
-      : isSignup
-        ? '/login'
-        : '/signup';
+  const altBase = isSignup ? '/login' : '/signup';
+  const altHref = oauthQueryString
+    ? `${altBase}?${oauthQueryString}`
+    : destination !== '/'
+      ? `${altBase}?next=${encodeURIComponent(destination)}`
+      : altBase;
 
   function validate(): string | null {
     const trimmedEmail = email.trim();
@@ -155,6 +157,12 @@ export function AuthForm({
         return;
       }
 
+      const dataObj = result?.data as { redirect?: boolean; url?: string } | null | undefined;
+      if (dataObj?.redirect && typeof dataObj.url === 'string' && dataObj.url.length > 0) {
+        window.location.assign(dataObj.url);
+        return;
+      }
+
       router.push(destination);
       router.refresh();
     } catch (err) {
@@ -173,9 +181,12 @@ export function AuthForm({
     setSocialPending(provider);
     const providerName = provider === 'google' ? 'Google' : 'GitHub';
     try {
+      const callbackURL = oauthQueryString
+        ? `/api/auth/oauth2/authorize?${oauthQueryString}`
+        : destination;
       const result = await authClient.signIn.social({
         provider,
-        callbackURL: destination,
+        callbackURL,
       });
       if (result?.error) {
         setErrorMessage(
