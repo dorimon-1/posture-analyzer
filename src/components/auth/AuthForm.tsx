@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { AlertCircle, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
 import type { EnabledOAuthProviders } from '@/lib/auth';
+import { safeWindowAssign } from '@/lib/security/safe-redirect';
 import { interpolate } from '@/lib/i18n/locales';
 import { useI18n } from '@/components/i18n/I18nProvider';
 import { PostureCheckLogo } from '@/components/layout/AppHeader';
@@ -159,8 +160,9 @@ export function AuthForm({
 
       const dataObj = result?.data as { redirect?: boolean; url?: string } | null | undefined;
       if (dataObj?.redirect && typeof dataObj.url === 'string' && dataObj.url.length > 0) {
-        window.location.assign(dataObj.url);
-        return;
+        if (safeWindowAssign(dataObj.url)) {
+          return;
+        }
       }
 
       router.push(destination);

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { AlertCircle, Camera, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { authClient } from '@/lib/auth-client';
 import { MCP_SCOPE_PHOTOS, MCP_SCOPE_READ } from '@/lib/mcp/constants';
+import { isSafeClientRedirectUrl, safeWindowAssign } from '@/lib/security/safe-redirect';
 import { interpolate } from '@/lib/i18n/locales';
 import { useI18n } from '@/components/i18n/I18nProvider';
 import { PostureCheckLogo } from '@/components/layout/AppHeader';
@@ -19,9 +20,7 @@ export interface OAuthConsentCardProps {
 }
 
 function defaultRedirect(url: string): void {
-  if (typeof window !== 'undefined') {
-    window.location.assign(url);
-  }
+  safeWindowAssign(url);
 }
 
 export function OAuthConsentCard({
@@ -81,6 +80,10 @@ export function OAuthConsentCard({
 
       const redirectUrl = result?.data?.url;
       if (redirectUrl) {
+        if (!isSafeClientRedirectUrl(redirectUrl)) {
+          setErrorMessage(messages.oauthConsent.errorGeneric);
+          return;
+        }
         redirectFn(redirectUrl);
       }
     } catch (err) {

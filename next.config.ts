@@ -1,39 +1,14 @@
 import type { NextConfig } from 'next';
+import {
+  getSecurityHeaders as buildSecurityHeaders,
+  type CspOptions,
+  type SecurityHeader,
+} from './src/lib/security/csp';
 
-export interface SecurityHeader {
-  key: string;
-  value: string;
-}
+export type { CspOptions, SecurityHeader };
 
-export function getSecurityHeaders(): SecurityHeader[] {
-  const csp = [
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
-    "style-src 'self' 'unsafe-inline'",
-    "connect-src 'self' data: blob: https://vercel.com https://*.vercel-storage.com https://*.blob.vercel-storage.com https://*.private.blob.vercel-storage.com https://storage.googleapis.com https://huggingface.co https://*.hf.co",
-    "img-src 'self' data: blob: https://*.blob.vercel-storage.com https://*.private.blob.vercel-storage.com",
-    "media-src 'self' blob:",
-    "font-src 'self' data:",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-  ].join('; ');
-
-  return [
-    {
-      key: 'Content-Security-Policy',
-      value: csp,
-    },
-    {
-      key: 'X-Content-Type-Options',
-      value: 'nosniff',
-    },
-    {
-      key: 'Referrer-Policy',
-      value: 'strict-origin-when-cross-origin',
-    },
-  ];
+export function getSecurityHeaders(opts?: CspOptions): SecurityHeader[] {
+  return buildSecurityHeaders(opts);
 }
 
 const nextConfig: NextConfig = {
@@ -46,6 +21,28 @@ const nextConfig: NextConfig = {
       {
         source: '/(.*)',
         headers: getSecurityHeaders(),
+      },
+      {
+        source: '/oauth/consent',
+        headers: [
+          {
+            key: 'Referrer-Policy',
+            value: 'no-referrer',
+          },
+          {
+            key: 'Cache-Control',
+            value: 'no-store',
+          },
+        ],
+      },
+      {
+        source: '/settings/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-store',
+          },
+        ],
       },
       {
         source: '/mediapipe/:path*',

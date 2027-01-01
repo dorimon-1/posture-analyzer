@@ -31,16 +31,25 @@ describe('scaffold config & MediaPipe WASM copy script', () => {
     expect(fs.existsSync(path.join(dest, 'mask_tracker_wasm_module_internal.wasm'))).toBe(false);
   });
 
-  it('configures outputFileTracingExcludes, /(.*) security headers, immutable WASM caching, and CSP without COEP', async () => {
+  it('configures outputFileTracingExcludes, /(.*) security headers, immutable WASM caching, and hardened CSP without COEP', async () => {
     expect(nextConfig.outputFileTracingExcludes?.['*']).toContain('./public/mediapipe/**');
     const headers = getSecurityHeaders();
     const csp = headers.find((h) => h.key === 'Content-Security-Policy')?.value ?? '';
-    expect(csp).toContain("'unsafe-inline'");
-    expect(csp).toContain("'wasm-unsafe-eval'");
+    const scriptSrc = csp
+      .split(';')
+      .map((d) => d.trim())
+      .find((d) => d.startsWith('script-src ')) ?? '';
+    expect(scriptSrc).not.toContain("'unsafe-inline'");
+    expect(scriptSrc).toContain("'wasm-unsafe-eval'");
+    expect(csp).toContain("frame-src 'none'");
     expect(csp).toContain('https://vercel.com');
     expect(csp).toContain('https://*.private.blob.vercel-storage.com');
     expect(csp).toContain('https://*.hf.co');
     expect(csp).toContain("media-src 'self' blob:");
+    expect(headers).toContainEqual({
+      key: 'Permissions-Policy',
+      value: 'camera=(self), microphone=(), geolocation=()',
+    });
     expect(headers.some((h) => h.key === 'Cross-Origin-Embedder-Policy')).toBe(false);
     const routeHeaders = await nextConfig.headers!();
     const globalRule = routeHeaders.find((r) => r.source === '/(.*)');
